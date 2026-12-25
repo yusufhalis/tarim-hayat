@@ -1,0 +1,14 @@
+name: th_testing
+description: "TarımHayat test yardımcıları: gerçek yazı tipleri ve görsellerle PNG ekran görüntüsü alma (flutter test içinde)."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter

@@ -1,0 +1,16 @@
+name: core_domain
+description: "TarımHayat alan modelleri, değer nesneleri ve saf iş kuralları (saf Dart — Flutter bağımlılığı yok)."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  collection: ^1.19.1
+  intl: ^0.20.3
+  meta: ^1.17.0
+
+dev_dependencies:
+  test: any

@@ -1,0 +1,28 @@
+name: tarim_hayat_workspace
+description: "TarımHayat monorepo — ortak paketler, web uygulaması ve SEO geçidi."
+publish_to: none
+
+environment:
+  sdk: ^3.13.7
+
+# Dart Pub Workspace: tek `flutter pub get` ile tüm paketler çözülür,
+# tek pubspec.lock ile mobil ve web aynı sürümleri kullanır.
+workspace:
+  - packages/core_domain
+  - packages/core_data
+  - packages/core_theme
+  - packages/core_ui
+  - packages/th_testing
+  - packages/th_backend_testing
+  - apps/web
+  - seo_gateway
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+# phosphor_flutter 2.1.0, IconData'yı alt sınıflıyor; Flutter'da IconData artık `final`
+# olduğu için derlenmiyor. Aynı API'yi düz IconData sabitleriyle sunan yamalı yerel kopya
+# kullanılır (ayrıntı: third_party/phosphor_flutter/README.md).
+dependency_overrides:
+  phosphor_flutter:
+    path: third_party/phosphor_flutter

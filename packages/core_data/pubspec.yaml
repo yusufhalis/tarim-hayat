@@ -1,0 +1,20 @@
+name: core_data
+description: "TarımHayat veri katmanı: depo arayüzleri, Supabase uygulamaları ve Riverpod sağlayıcıları (saf Dart)."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  core_domain: any
+  collection: ^1.19.1
+  meta: ^1.17.0
+  riverpod: ^3.5.0
+  supabase: ^2.16.7
+  uuid: ^4.7.0
+
+dev_dependencies:
+  test: any
+  th_backend_testing: any

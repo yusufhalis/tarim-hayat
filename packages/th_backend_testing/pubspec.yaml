@@ -1,0 +1,17 @@
+name: th_backend_testing
+description: "TarımHayat backend bütünleşme testi altyapısı: yerel PostgreSQL + PostgREST üzerinde gerçek Supabase istemcisiyle uçtan uca test (saf Dart)."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  crypto: any
+  http: any
+  path: any
+  supabase: ^2.16.7
+
+dev_dependencies:
+  test: any

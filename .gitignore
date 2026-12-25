@@ -1,0 +1,38 @@
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec_overrides.yaml
+coverage/
+
+# IDE
+.idea/
+*.iml
+.vscode/*
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Gizli yapılandırma — ASLA depoya eklenmez
+.env
+.env.*
+!.env.example
+apps/web/config/*.json
+!apps/web/config/*.example.json
+supabase/.temp/
+supabase/.branches/
+
+# İşletim sistemi
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Mobil uygulamanın kendi git deposu var (mobile/.git); bu depoya gömülmez.
+/mobile/
+
+# Yerel yedekler
+.yedek/
+
+# Yerel geliştirme araçları (taşınabilir PostgreSQL + PostgREST) — supabase/tests/setup_local_tools.sh ile kurulur
+.devtools/
