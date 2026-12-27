@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Açılış ekranı (Android 11 ve öncesi); sonrası values-v31/styles.xml. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+  <item android:drawable="@color/splash" />
+  <item android:drawable="@drawable/emblem" android:gravity="center" android:width="128dp" android:height="128dp" />
+</layer-list>
