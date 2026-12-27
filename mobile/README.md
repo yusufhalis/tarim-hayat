@@ -14,7 +14,7 @@ cd mobile
 flutter run --dart-define-from-file=../apps/web/config/uretim.json
 ```
 
-Bağlantı ayarı web sitesiyle ortaktır (`apps/web/config/uretim.json`, git'e girmez). Ayar verilmezse uygulama yalnızca
+Bağlantı ayarı web sitesiyle ortaktır (`apps/web/config/uretim.json`). Ayar verilmezse uygulama yalnızca
 "Veritabanı bağlantısı ayarlanmamış" ekranını açar.
 
 ## Telefona kurulacak dosya (APK)

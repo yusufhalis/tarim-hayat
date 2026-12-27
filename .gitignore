@@ -20,6 +20,8 @@ coverage/
 !.env.example
 apps/web/config/*.json
 !apps/web/config/*.example.json
+# İçinde yalnızca proje adresi ve herkese açık (publishable) anahtar var; projeyi indiren hemen çalıştırabilsin diye depoda durur.
+!apps/web/config/uretim.json
 supabase/.temp/
 supabase/.branches/
 

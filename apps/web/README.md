@@ -5,8 +5,8 @@ veri yoktur.
 
 ## Çalıştır
 
-1. Bağlantı ayarı `config/uretim.json` dosyasındadır (git'e girmez). Yoksa `config/uretim.example.json` dosyasını bu adla
-   kopyala; Supabase proje adresini ve herkese açık (publishable) anahtarı yaz.
+1. Bağlantı ayarı `config/uretim.json` dosyasındadır. Başka bir Supabase projesi kullanacaksan
+   `config/uretim.example.json` dosyasındaki biçimle kendi proje adresini ve herkese açık (publishable) anahtarını yaz.
 2. `flutter run -d chrome --dart-define-from-file=config/uretim.json`
 
 Ayar verilmezse uygulama yalnızca "Veritabanı bağlantısı ayarlanmamış" ekranını açar.

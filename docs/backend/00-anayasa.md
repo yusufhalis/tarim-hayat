@@ -60,7 +60,7 @@ seo_gateway (Dart shelf)  ──►  core_data (ziyaretçi yetkisi)  supabase/mi
 | Fotoğraf yolu saklanır | Veritabanında adres değil depo yolu durur. İlan fotoğrafının yanında `_k` ekli küçük hâli de yüklenir (`a/b.jpg` → `a/b_k.jpg`, `thumbPath`); kartlar onu gösterir. |
 | JSON yalnızca `core_data` içinde okunur | Arayüz modellerle çalışır. Tek istisna yönetim panelinin içerik tablolarıdır. |
 | Yeniden deneme | `ProviderScope(retry: backendRetry)`: yalnızca ağ hatasında, en çok 3 kez. İş kuralı hatası hemen gösterilir. |
-| Ayarlar derlemede verilir | `--dart-define-from-file=config/uretim.json` (`SUPABASE_URL`, `SUPABASE_KEY`). Dosya git'e girmez; anahtar herkese açık olandır. |
+| Ayarlar derlemede verilir | `--dart-define-from-file=config/uretim.json` (`SUPABASE_URL`, `SUPABASE_KEY`). Dosyadaki anahtar herkese açık olandır; gizli anahtar bu dosyaya yazılmaz. |
 | Pazar sayfasının durumu adrestedir | Süzgeç, sıralama, görünüm ve sayfa numarası sorgu parametresidir; yenileme, geri tuşu, paylaşılan bağlantı ve kayıtlı arama aynı sonucu açar. |
 
 ## 3. Modül haritası ve dosya sahipliği

@@ -9,11 +9,12 @@ Supabase'tir (PostgreSQL).
 1. [Flutter](https://docs.flutter.dev/get-started/install)'ı kur (Dart 3.13.7 ya da üstü gerekir; `flutter --version` gösterir).
 2. Bu sayfada **Code → Download ZIP** ile projeyi indirip klasöre çıkar ya da
    `git clone https://github.com/yusufhalis/tarim-hayat.git` komutunu çalıştır.
-3. Bağlantı dosyasını proje sahibinden iste ve `apps/web/config/uretim.json` olarak kaydet. Bu dosya depoda bulunmaz;
-   o olmadan site ve telefon uygulaması veritabanına bağlanamaz.
-4. Site için aşağıdaki bölüme, telefon uygulaması için [mobile/README.md](mobile/README.md) dosyasına bak.
+3. Windows'ta klasördeki `siteyi_ac.bat` dosyasına çift tıkla. İlk açılışta site hazırlanır, birkaç dakika sürebilir.
+4. Açılan sitede **Hesap Oluştur** ile kendi e-postanı ve bir şifre yazıp hesap aç; aynı hesapla telefon uygulamasına da girilir.
+   Telefon uygulamasını çalıştırmak için [mobile/README.md](mobile/README.md) dosyasına bak.
 
-Bağlantı dosyası gerçek veritabanını gösterir: verdiğin ilan gerçekten yayınlanır.
+Veritabanı bağlantısı hazır gelir (`apps/web/config/uretim.json`) ve gerçek veritabanını gösterir: verdiğin ilan gerçekten
+yayınlanır.
 
 ## Siteyi aç
 
