@@ -1,1 +1,1 @@
-// herd — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'herd_repository.dart' hide herdAnimalFromJson, herdOverviewFromJson, herdTaskFromJson;

@@ -1,0 +1,13 @@
+# Yalnızca derlemeye gerekenler imaja gider; gizli ayarlar (.env*) ve yedekler hiç gönderilmez.
+*
+!pubspec.yaml
+!pubspec.lock
+!analysis_options.yaml
+!apps/web
+!packages
+!seo_gateway
+!third_party
+**/.env*
+**/.dart_tool
+**/build
+apps/web/config/yerel*.json

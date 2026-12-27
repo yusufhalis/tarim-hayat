@@ -1,17 +1,37 @@
-# tarimhayat_web
+# Web sitesi
 
-TarımHayat Web Platformu
+TarımHayat'ın Flutter Web arayüzü (`tarimhayat_web`). Veriyi `packages/core_data` üzerinden Supabase'ten alır; içinde örnek
+veri yoktur.
 
-## Getting Started
+## Çalıştır
 
-This project is a starting point for a Flutter application.
+1. Bağlantı ayarı `config/uretim.json` dosyasındadır (git'e girmez). Yoksa `config/uretim.example.json` dosyasını bu adla
+   kopyala; Supabase proje adresini ve herkese açık (publishable) anahtarı yaz.
+2. `flutter run -d chrome --dart-define-from-file=config/uretim.json`
 
-A few resources to get you started if this is your first Flutter project:
+Ayar verilmezse uygulama yalnızca "Veritabanı bağlantısı ayarlanmamış" ekranını açar.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Derle
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+flutter build web --release --no-web-resources-cdn --dart-define-from-file=config/uretim.json
+```
+
+Windows'un Akıllı Uygulama Denetimi, derlemenin kullandığı `font-subset.exe` dosyasını engelleyebilir. O zaman komuta
+`--no-tree-shake-icons` eklenir: simge yazı tipleri küçültülmez (yaklaşık 4,7 MB kalır), başka fark yoktur.
+
+Sonuç `build/web` klasörüne yazılır; onu `seo_gateway` sunar. Kökteki `siteyi_ac.bat` ikisini birlikte yapar. Gerçek
+veritabanına dokunmadan denemek için yerel backend: [anayasa §10](../../docs/backend/00-anayasa.md#10-yerel-test-altyapısı).
+
+## Klasörler
+
+| Yol | İçinde ne var? |
+|---|---|
+| `lib/main.dart` | Açılış: Supabase bağlantısı, tema, dil |
+| `lib/app/` | Adresler (`router.dart`), menü ve üst çubuk (`shell.dart`), tercihler, tarayıcı ve dosya işleri |
+| `lib/pages/` | Sayfalar |
+| `lib/widgets/` | Sayfaların paylaştığı parçalar |
+| `web/` | `index.html`, simgeler, uygulama bildirimi |
+| `test/` | Sayfa testleri (sahte depolarla) |
+
+Yeni adres eklenince `lib/app/router.dart` ile birlikte `seo_gateway/lib/src/site_map.dart` de güncellenir.

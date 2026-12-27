@@ -10,7 +10,9 @@ environment:
 dependencies:
   crypto: any
   http: any
+  mime: any
   path: any
+  postgres: ^3.8.0
   supabase: ^2.16.7
 
 dev_dependencies:

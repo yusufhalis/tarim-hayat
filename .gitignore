@@ -28,9 +28,6 @@ supabase/.branches/
 Thumbs.db
 desktop.ini
 
-# Mobil uygulamanın kendi git deposu var (mobile/.git); bu depoya gömülmez.
-/mobile/
-
 # Yerel yedekler
 .yedek/
 

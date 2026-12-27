@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:core_data/core_data.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,7 +17,8 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
 
   @override
   ThemeMode build() {
-    final choice = Uri.base.queryParameters['tema'] ?? ref.watch(prefsProvider).getString(_key);
+    // queryParameters çözülemeyen adreste ("/?q=%E7oban") hata verir, site hiç açılmazdı.
+    final choice = RegExp(r'(?:^|&)tema=(\w+)').firstMatch(Uri.base.query)?[1] ?? ref.watch(prefsProvider).getString(_key);
     return choice == 'acik' ? ThemeMode.light : ThemeMode.dark;
   }
 
@@ -26,74 +30,120 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
 
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
 
-/// Favori ilanlar.
-class FavoritesNotifier extends Notifier<Set<String>> {
+final _uuid = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+
+/// Giriş yapmamış ziyaretçinin favorileri tarayıcıda durur; giriş yapınca hesaba taşınır.
+class BrowserFavorites implements GuestFavoritesStore {
+  BrowserFavorites(this._prefs);
+
   static const _key = 'th_favoriler';
 
-  @override
-  Set<String> build() => <String>{...?ref.watch(prefsProvider).getStringList(_key)};
+  final SharedPreferences _prefs;
 
-  void toggle(String id) {
-    final next = <String>{...state};
-    if (!next.remove(id)) {
-      next.add(id);
+  @override
+  Set<String> read() => {...?_prefs.getStringList(_key)?.where(_uuid.hasMatch)};
+
+  @override
+  Future<void> write(Set<String> ids) => _prefs.setStringList(_key, ids.toList());
+}
+
+/// Üst bardaki konum: kullanıcının bu tarayıcıdaki seçimi, yoksa hesabındaki konum.
+class PlaceNotifier extends Notifier<PlaceRef?> {
+  static const _key = 'th_konum';
+
+  @override
+  PlaceRef? build() => _read(ref.watch(prefsProvider).getString(_key)) ?? ref.watch(accountProvider.select((a) => a.value?.place));
+
+  void select(PlaceRef place) {
+    state = place;
+    unawaited(
+      ref.read(prefsProvider).setString(
+            _key,
+            jsonEncode({'il': place.provinceId, 'ilce': place.districtId, 'ad': place.districtName, 'lat': place.point?.lat, 'lng': place.point?.lng}),
+          ),
+    );
+  }
+
+  static PlaceRef? _read(String? saved) {
+    try {
+      final j = jsonDecode(saved ?? '{}');
+      final province = TurkeyProvinces.byId(j is Map ? j['il'] as int? : null);
+      if (province == null) return null;
+      final lat = (j as Map)['lat'] as num?;
+      final lng = j['lng'] as num?;
+      return PlaceRef(
+        provinceId: province.id,
+        provinceName: province.name,
+        districtId: j['ilce'] as int?,
+        districtName: j['ad'] as String?,
+        point: lat == null || lng == null ? province.center : GeoPoint(lat.toDouble(), lng.toDouble()),
+      );
+    } on Object {
+      return null; // Eski ya da bozuk kayıt: seçim yapılmamış say.
     }
-    state = next;
-    unawaited(ref.read(prefsProvider).setStringList(_key, next.toList()));
   }
 }
 
-final favoritesProvider = NotifierProvider<FavoritesNotifier, Set<String>>(FavoritesNotifier.new);
+final placeProvider = NotifierProvider<PlaceNotifier, PlaceRef?>(PlaceNotifier.new);
 
-/// Kullanıcının profil bilgileri (bu oturum için).
-class UserProfile {
-  const UserProfile({required this.name, required this.role, required this.place, this.about = ''});
+/// E-postadaki şifre yenileme bağlantısıyla gelindiğinde bir kez haber verir.
+final passwordRecoveryProvider = StreamProvider<void>((ref) => ref.watch(authRepositoryProvider).passwordRecovery);
 
-  final String name;
-  final String role;
-  final String place;
-  final String about;
+/// Oturum açıkken "çevrimiçi" bilgisini birkaç dakikada bir tazeler.
+final presenceProvider = Provider<void>((ref) {
+  if (ref.watch(currentUserIdProvider) == null) return;
+  void touch() => unawaited(ref.read(profileRepositoryProvider).touch().catchError((Object _) {}));
+  touch();
+  final timer = Timer.periodic(const Duration(minutes: 4), (_) => touch());
+  ref.onDispose(timer.cancel);
+});
 
-  String get firstName => name.split(' ').first;
-}
-
-class ProfileNotifier extends Notifier<UserProfile> {
-  @override
-  UserProfile build() => const UserProfile(name: 'Mehmet Yılmaz', role: 'Bireysel Üretici', place: 'Erzurum / Oltu');
-
-  void save(UserProfile value) => state = value;
-}
-
-final profileProvider = NotifierProvider<ProfileNotifier, UserProfile>(ProfileNotifier.new);
-
-/// Seçili konum (üst bardaki konum seçici).
-class LocationNotifier extends Notifier<String> {
-  @override
-  String build() => 'Erzurum / Oltu';
-
-  void select(String value) => state = value;
-}
-
-final locationProvider = NotifierProvider<LocationNotifier, String>(LocationNotifier.new);
-
-/// Karşılaştırma listesi (en fazla 4 ilan).
+/// Karşılaştırma listesi (en fazla 4 ilanın kimliği); sayfa yenilenince de durur.
 class CompareNotifier extends Notifier<List<String>> {
+  static const _key = 'th_karsilastir';
+
   @override
-  List<String> build() => const <String>[];
+  List<String> build() {
+    final saved = [...?ref.watch(prefsProvider).getStringList(_key)?.where(_uuid.hasMatch).take(4)];
+    // Bağlantı yoksa liste olduğu gibi kalır.
+    if (saved.isNotEmpty) Future.microtask(load).ignore();
+    return saved;
+  }
+
+  /// Listedeki ilanlar. Yayından kalkan ilan listeden düşer; yoksa dört yerden birini
+  /// tutar, sayacı da şaşırtırdı.
+  Future<List<Listing>> load() async {
+    final ids = state;
+    final found = await ref.read(listingRepositoryProvider).byRefs(ids);
+    final gone = ids.toSet().difference({for (final l in found) l.id});
+    if (gone.isNotEmpty && ref.mounted) _save([for (final id in state) if (!gone.contains(id)) id]);
+    return found;
+  }
+
+  void _save(List<String> ids) {
+    state = ids;
+    unawaited(ref.read(prefsProvider).setStringList(_key, ids));
+  }
 
   bool toggle(String id) {
     if (state.contains(id)) {
-      state = state.where((e) => e != id).toList();
+      _save(state.where((e) => e != id).toList());
       return true;
     }
     if (state.length >= 4) {
       return false;
     }
-    state = <String>[...state, id];
+    _save(<String>[...state, id]);
     return true;
   }
 
-  void clear() => state = const <String>[];
+  void clear() => _save(const <String>[]);
 }
 
 final compareProvider = NotifierProvider<CompareNotifier, List<String>>(CompareNotifier.new);
+
+/// Karşılaştırılan ilanların kartları.
+final comparedListingsProvider = FutureProvider.autoDispose<List<Listing>>((ref) {
+  ref.watch(compareProvider);
+  return ref.read(compareProvider.notifier).load();
+});

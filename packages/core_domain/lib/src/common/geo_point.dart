@@ -24,6 +24,12 @@ class GeoPoint {
   /// Nokta Türkiye sınır kutusunun içinde mi?
   bool get isInTurkey => GeoBounds.turkey.contains(this);
 
+  /// 6 ondalığa (yaklaşık 10 cm) yuvarlanmış nokta. Haritaya dokunma ve tarayıcının
+  /// konumu 14-15 ondalıkla gelir; o kadar kesinlik hiçbir yerde gerekmez.
+  GeoPoint get rounded => GeoPoint(_round(lat), _round(lng));
+
+  static double _round(double degrees) => (degrees * 1e6).roundToDouble() / 1e6;
+
   /// [other] noktasına kuş uçuşu uzaklık (haversine, km).
   ///
   /// `const GeoPoint(39.90, 41.27).distanceKm(const GeoPoint(40.55, 41.99))`

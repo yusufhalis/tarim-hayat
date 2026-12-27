@@ -23,7 +23,7 @@ enum UserRole implements DbEnum, Labeled, Sluggable {
     'Kurumsal İşletme',
     'kurumsal',
     'buildings',
-    'Çoklu sürü yönetimi, toplu alım-satım, personel bulma',
+    'Ekip yönetimi, toplu alım-satım, personel bulma',
     [
       'Geniş ekranda toplu Excel/CSV veri aktarımı',
       'Finansal raporlar',
@@ -65,7 +65,7 @@ enum UserRole implements DbEnum, Labeled, Sluggable {
     'veteriner',
     'stethoscope',
     'Saha randevuları, toplu aşılama talepleri, acil müdahale',
-    ['Bölgesel hizmet vitrini', 'Dijital muayene ve aşı kayıt entegrasyonu'],
+    ['Bölgesel hizmet vitrini', 'Haftalık çalışma saatleri ve randevu takvimi'],
   ),
 
   /// Nakliyeci / lojistik firması.
@@ -87,7 +87,7 @@ enum UserRole implements DbEnum, Labeled, Sluggable {
     'bayi',
     'storefront',
     'Traktör, ekipman, kiralama ve toptan yem satışı',
-    ['Kurumsal mağaza sayfası', 'Yüksek hacimli teklif yönetimi'],
+    ['Bütün ilanlarını gösteren satıcı sayfası', 'Yüksek hacimli teklif yönetimi'],
   );
 
   const UserRole(

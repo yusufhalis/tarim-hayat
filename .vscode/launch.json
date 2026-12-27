@@ -5,7 +5,33 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "tarim_hayat",
+            // F5: siteyi_ac.bat dosyasını çift tıklanmış gibi açar. Site zaten açıksa yalnızca tarayıcıyı getirir.
+            "name": "TarımHayat sitesi",
+            "runtimeExecutable": "${env:SystemRoot}\\explorer.exe",
+            "runtimeArgs": ["${workspaceFolder}\\siteyi_ac.bat"],
+            "cwd": "${workspaceFolder}",
+            "internalConsoleOptions": "neverOpen",
+            "request": "launch",
+            "type": "node"
+        },
+        {
+            // Sanal telefon kapalıysa kendisi açar (emulatorId); sağ alttaki cihaz seçimine bakmaz. Kök analysis_options.yaml mobile/** klasörünü
+            // dışladığı için o listede Android görünmez. templateFor: main.dart üstündeki çalıştır düğmesi de bu ayarları kullanır.
+            "name": "TarımHayat telefon uygulaması",
+            "cwd": "mobile",
+            "program": "lib/main.dart",
+            "emulatorId": "Medium_Phone_API_37.0",
+            "templateFor": "mobile/lib",
+            "toolArgs": ["--dart-define-from-file=../apps/web/config/uretim.json"],
+            "request": "launch",
+            "type": "dart"
+        },
+        {
+            "name": "TarımHayat telefon uygulaması (Pixel 10)",
+            "cwd": "mobile",
+            "program": "lib/main.dart",
+            "emulatorId": "Pixel_10",
+            "toolArgs": ["--dart-define-from-file=../apps/web/config/uretim.json"],
             "request": "launch",
             "type": "dart"
         },
@@ -16,14 +42,20 @@
             "type": "dart"
         },
         {
+            // Kod yazarken (hot reload). templateFor: main.dart üstündeki çalıştır düğmesi de veritabanı ayarını buradan alır.
             "name": "web",
             "cwd": "apps\\web",
+            "program": "lib/main.dart",
+            "deviceId": "chrome",
+            "templateFor": "apps/web/lib",
+            "toolArgs": ["--web-port=3001", "--dart-define-from-file=config/uretim.json"],
             "request": "launch",
             "type": "dart"
         },
         {
             "name": "web (profile mode)",
             "cwd": "apps\\web",
+            "toolArgs": ["--dart-define-from-file=config/uretim.json"],
             "request": "launch",
             "type": "dart",
             "flutterMode": "profile"
@@ -31,6 +63,7 @@
         {
             "name": "web (release mode)",
             "cwd": "apps\\web",
+            "toolArgs": ["--dart-define-from-file=config/uretim.json"],
             "request": "launch",
             "type": "dart",
             "flutterMode": "release"

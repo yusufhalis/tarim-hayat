@@ -81,7 +81,7 @@ abstract final class Validators {
   static String? phone(String? value) {
     if (value == null || value.trim().isEmpty) return null;
     return normalizePhone(value) == null
-        ? 'Geçerli bir cep telefonu numarası girin (05XX XXX XX XX).'
+        ? 'Geçerli bir cep telefonu numarası yaz (05XX XXX XX XX).'
         : null;
   }
 
@@ -117,13 +117,13 @@ abstract final class Validators {
     if (text.isEmpty) return null;
     final valid =
         text.length <= 254 && !text.contains('..') && _email.hasMatch(text);
-    return valid ? null : 'Geçerli bir e-posta adresi girin.';
+    return valid ? null : 'Geçerli bir e-posta adresi yaz.';
   }
 
   /// SMS doğrulama kodu ([length] haneli).
   static String? otp(String? value, {int length = 6}) {
     final text = value?.trim() ?? '';
-    if (text.isEmpty) return 'Doğrulama kodunu girin.';
+    if (text.isEmpty) return 'Doğrulama kodunu yaz.';
     return RegExp('^\\d{$length}\$').hasMatch(text)
         ? null
         : 'Doğrulama kodu $length haneli olmalıdır.';
@@ -157,24 +157,19 @@ abstract final class Validators {
     return isValidTckn(text) ? null : 'T.C. kimlik numarası geçersiz.';
   }
 
-  /// Küpe numarasını `TR` + 12 hane biçimine getirir: `tr 25 1234 567890`,
-  /// `251234567890` → `TR251234567890`. Geçersizse `null`.
+  /// Küpe numarasını `TR` + 10–12 rakam biçimine getirir (veritabanı kuralı):
+  /// `tr25 0001 4610`, `2500014610` → `TR2500014610`. Geçersizse `null`.
   static String? normalizeEarTag(String input) {
-    var text = input.replaceAll(RegExp(r'[\s\-./]'), '');
-    if (text.length >= 2) {
-      final prefix = text.substring(0, 2);
-      if (prefix == 'TR' || prefix == 'tr' || prefix == 'Tr' || prefix == 'tR') {
-        text = text.substring(2);
-      }
-    }
-    return RegExp(r'^\d{12}$').hasMatch(text) ? 'TR$text' : null;
+    // "TR" yazılı alana tam numara yapıştırılınca ön ek iki kez gelir.
+    final digits = input.replaceAll(RegExp(r'[\s\-./]'), '').replaceFirst(RegExp(r'^(?:[Tt][Rr])+'), '');
+    return RegExp(r'^\d{10,12}$').hasMatch(digits) ? 'TR$digits' : null;
   }
 
-  /// Küpe numarası (TR + 12 hane). Boş değer geçerlidir.
+  /// Küpe numarası (TR + 10–12 rakam). Boş değer geçerlidir.
   static String? earTag(String? value) {
     if (value == null || value.trim().isEmpty) return null;
     return normalizeEarTag(value) == null
-        ? 'Küpe numarası TR ile başlayan 12 haneli olmalıdır (TR 25 1234 567890).'
+        ? 'Küpe numarası TR ve ardından 10-12 rakam olmalıdır (TR25 0001 4610).'
         : null;
   }
 
@@ -193,7 +188,7 @@ abstract final class Validators {
     if (text.isEmpty) return 'Ad soyad zorunludur.';
     final words = text.split(RegExp(r'\s+'));
     if (words.length < 2 || words.any((w) => w.length < 2)) {
-      return 'Adınızı ve soyadınızı girin.';
+      return 'Adını ve soyadını yaz.';
     }
     if (RegExp(r'\d').hasMatch(text)) return 'Ad soyad rakam içeremez.';
     return null;

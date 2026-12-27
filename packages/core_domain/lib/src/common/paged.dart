@@ -1,6 +1,8 @@
 import 'package:collection/collection.dart';
 import 'package:meta/meta.dart';
 
+import 'fmt.dart';
+
 /// Sayfalanmış sonuç.
 ///
 /// [page] 1'den başlar. `Paged.slice` bellekteki bir listeden sayfa keser.
@@ -12,12 +14,14 @@ class Paged<T> {
     required this.total,
     this.page = 1,
     this.pageSize = 24,
+    this.totalCapped = false,
   });
 
   /// Boş sonuç.
   const Paged.empty({this.page = 1, this.pageSize = 24})
       : items = const [],
-        total = 0;
+        total = 0,
+        totalCapped = false;
 
   /// [all] listesinden [page]. sayfayı keser; `total = all.length`.
   factory Paged.slice(List<T> all, {int page = 1, int pageSize = 24}) {
@@ -47,6 +51,12 @@ class Paged<T> {
   /// Sayfa başına kayıt sayısı.
   final int pageSize;
 
+  /// [total] bir üst sınıra takıldı mı (gerçek sayı daha büyük)?
+  final bool totalCapped;
+
+  /// Arayüz için toplam: `1.284` ya da sınıra takıldıysa `10.000+`.
+  String get totalLabel => totalCapped ? '${Fmt.count(total)}+' : Fmt.count(total);
+
   /// Toplam sayfa sayısı (kayıt yoksa `0`).
   int get totalPages => total <= 0 ? 0 : ((total - 1) ~/ pageSize) + 1;
 
@@ -74,6 +84,7 @@ class Paged<T> {
         total: total,
         page: page,
         pageSize: pageSize,
+        totalCapped: totalCapped,
       );
 
   /// "Daha fazla yükle" için: [next] sayfasının kayıtlarını bu sayfanın
@@ -83,6 +94,7 @@ class Paged<T> {
         total: next.total,
         page: next.page,
         pageSize: next.pageSize,
+        totalCapped: next.totalCapped,
       );
 
   @override
@@ -91,6 +103,7 @@ class Paged<T> {
       other.total == total &&
       other.page == page &&
       other.pageSize == pageSize &&
+      other.totalCapped == totalCapped &&
       const ListEquality<Object?>().equals(other.items, items);
 
   @override
@@ -98,10 +111,41 @@ class Paged<T> {
         total,
         page,
         pageSize,
+        totalCapped,
         const ListEquality<Object?>().hash(items),
       );
 
   @override
   String toString() =>
       'Paged<$T>(page: $page/$totalPages, items: ${items.length}, total: $total)';
+}
+
+/// İmleçli akış sayfası (mesaj, bildirim, etkinlik).
+///
+/// [nextCursor] doluysa daha eski kayıtlar vardır; aynı çağrı bu değerle
+/// yinelenir.
+@immutable
+class CursorPage<T> {
+  /// Akış sayfası oluşturur.
+  const CursorPage({required this.items, this.nextCursor});
+
+  /// Boş akış.
+  const CursorPage.empty()
+      : items = const [],
+        nextCursor = null;
+
+  /// Bu parçadaki kayıtlar.
+  final List<T> items;
+
+  /// Sonraki parçanın imleci; son parçada `null`.
+  final String? nextCursor;
+
+  /// Daha fazla kayıt var mı?
+  bool get hasMore => nextCursor != null;
+
+  /// [next] parçasını bu parçanın sonuna ekler.
+  CursorPage<T> append(CursorPage<T> next) => CursorPage<T>(
+        items: List.unmodifiable([...items, ...next.items]),
+        nextCursor: next.nextCursor,
+      );
 }

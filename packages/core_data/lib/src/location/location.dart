@@ -1,1 +1,1 @@
-// location — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'location_repository.dart';

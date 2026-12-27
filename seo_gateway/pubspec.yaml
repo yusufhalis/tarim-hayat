@@ -1,5 +1,5 @@
 name: seo_gateway
-description: "TarımHayat SEO geçidi: Flutter Web derlemesini sunar, rota bazlı meta/OG/JSON-LD enjekte eder, sitemap üretir."
+description: "TarımHayat SEO geçidi: Flutter Web derlemesini sunar; her adrese kendi başlığını, paylaşım etiketlerini, yapısal verisini ve metnini ekler; site haritası üretir."
 version: 0.1.0
 publish_to: none
 resolution: workspace
@@ -8,12 +8,13 @@ environment:
   sdk: ^3.13.7
 
 dependencies:
+  core_data: any
   core_domain: any
+  crypto: ^3.0.0
   http: ^1.7.0
   path: ^1.9.1
   shelf: ^1.4.3
-  shelf_router: ^1.1.5
-  shelf_static: ^1.2.1
+  supabase: ^2.16.7
 
 dev_dependencies:
   test: any

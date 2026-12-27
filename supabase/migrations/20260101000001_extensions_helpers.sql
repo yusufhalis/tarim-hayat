@@ -21,8 +21,8 @@ create extension if not exists btree_gist with schema extensions;
 create extension if not exists pgcrypto with schema extensions;
 
 -- pg_cron yalnızca sunucuda kuruluysa etkinleştirilir (Supabase'te hazırdır).
--- Yoksa migration'lar yine de uygulanır; zamanlanmış işler 09 numaralı dosyada
--- aynı şekilde korunur.
+-- Yoksa migration'lar yine de uygulanır; işler private.schedule_job() (05) ile
+-- zamanlanır ve pg_cron yoksa sessizce atlanır.
 do $$
 begin
   if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
@@ -96,6 +96,24 @@ $$;
 comment on function private.search_normalize(text) is
   'Arama için normalleştirme: tr_normalize + yalnızca a-z, 0-9 ve tek boşluk kalır.';
 
+-- Telefonu E.164 biçimine getirir: "0532 111 22 33", "905321112233" → "+905321112233".
+-- (Supabase Auth numarayı başında + olmadan saklar.) Numaraya benzemiyorsa null.
+create or replace function private.normalize_phone(p_text text)
+returns text
+language sql
+immutable
+parallel safe
+returns null on null input
+as $$
+  select case
+    when d ~ '^0?[1-9]\d{9}$' then '+90' || right(d, 10)
+    when d ~ '^(00)?90[1-9]\d{9}$' then '+' || right(d, 12)
+    when d ~ '^[1-9]\d{7,14}$' then '+' || d end
+  from (select regexp_replace(p_text, '\D', '', 'g') as d) x
+$$;
+
+comment on function private.normalize_phone(text) is 'Telefon numarasını +905xxxxxxxxx biçimine getirir; geçersizse null.';
+
 -- SEO dostu slug: "Satılık Simental Düve" → "satilik-simental-duve"
 create or replace function private.slugify(p_text text)
 returns text
@@ -148,7 +166,7 @@ end
 $$;
 
 comment on function private.raise_error(text, text, text) is
-  'Tek tip hata: message = makine kodu (ör. listing_daily_limit), detail = Türkçe açıklama. 42501 = yetki, P0002 = bulunamadı, P0001 = iş kuralı.';
+  'Tek tip hata: message = makine kodu (ör. listing_daily_limit), detail = Türkçe açıklama. 42501 = yetki, PT404 = bulunamadı, P0001 = iş kuralı.';
 
 -- Oturum açmış kullanıcının kimliği; yoksa 42501 hatası.
 create or replace function private.require_user()
@@ -229,6 +247,7 @@ create table if not exists private.app_settings (
   key text primary key,
   value jsonb not null,
   description text,
+  is_public boolean not null default false,
   updated_at timestamptz not null default now()
 );
 
@@ -246,7 +265,7 @@ insert into private.app_settings (key, value, description) values
   ('conversation_daily_limit', '40', 'Bir kullanıcının günde başlatabileceği yeni sohbet sayısı'),
   ('offer_hourly_limit', '20', 'Bir kullanıcının saatte verebileceği teklif sayısı'),
   ('offer_lifetime_hours', '48', 'Yanıtlanmayan teklifin geçerlilik süresi (saat)'),
-  ('view_events_keep_months', '13', 'Görüntülenme olaylarının saklanacağı ay sayısı')
+  ('view_events_keep_months', '2', 'Ham görüntülenme kayıtlarının saklanacağı ay sayısı (günlük toplamlar kalıcıdır)')
 on conflict (key) do nothing;
 
 create or replace function private.setting_int(p_key text, p_default integer)
@@ -263,6 +282,33 @@ $$;
 
 comment on function private.setting_int(text, integer) is
   'private.app_settings içinden tamsayı ayar okur; yoksa varsayılanı döndürür.';
+
+create or replace function private.setting_text(p_key text, p_default text)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    (select s.value #>> '{}' from private.app_settings s where s.key = p_key),
+    p_default)
+$$;
+
+create or replace function private.setting_bool(p_key text, p_default boolean)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(
+    (select (s.value #>> '{}')::boolean from private.app_settings s where s.key = p_key),
+    p_default)
+$$;
+
+comment on function private.setting_text(text, text) is 'private.app_settings içinden metin ayar okur.';
+comment on function private.setting_bool(text, boolean) is 'private.app_settings içinden açık / kapalı ayar okur.';
 
 -- ── Hız sınırlama ──────────────────────────────────────────────────────────
 create table if not exists private.rate_limits (
@@ -313,11 +359,13 @@ create table if not exists private.job_state (
   job text primary key,
   watermark timestamptz,
   last_run_at timestamptz,
-  last_result jsonb
+  last_result jsonb,
+  last_error text,
+  duration_ms integer
 );
 
 comment on table private.job_state is
-  'Zamanlanmış işlerin kaldığı yer (ör. görüntülenme toplamanın zaman işareti).';
+  'Zamanlanmış işlerin kaldığı yer, son sonucu ve son hatası (yönetim panelindeki sistem sağlığı buradan okur).';
 
 revoke execute on function
   private.set_updated_at(),

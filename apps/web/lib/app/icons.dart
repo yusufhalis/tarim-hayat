@@ -9,6 +9,7 @@ abstract final class AppIcons {
   static const IconData listings = PhosphorIconsRegular.storefront;
   static const IconData listingsFill = PhosphorIconsFill.storefront;
   static const IconData add = PhosphorIconsBold.plus;
+  static const IconData minus = PhosphorIconsBold.minus;
   static const IconData messages = PhosphorIconsRegular.chatCircleDots;
   static const IconData messagesFill = PhosphorIconsFill.chatCircleDots;
   static const IconData profile = PhosphorIconsRegular.user;

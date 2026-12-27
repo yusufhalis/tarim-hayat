@@ -1,1 +1,1 @@
-// trust — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'trust_repository.dart' hide disputeFromJson, threadMessageFromJson;

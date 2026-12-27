@@ -2,7 +2,7 @@ import 'package:meta/meta.dart';
 
 import '../common/geo_point.dart';
 
-/// İlçe. İlçeler veridir (veritabanı / demo verisi); burada sabit liste
+/// İlçe. İlçeler veridir (veritabanı); burada sabit liste
 /// tutulmaz.
 @immutable
 class District {

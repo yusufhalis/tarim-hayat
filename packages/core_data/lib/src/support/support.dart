@@ -1,1 +1,1 @@
-// support — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'support_repository.dart' hide ticketFromJson;

@@ -1,1 +1,1 @@
-// messaging — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'messaging_repository.dart';

@@ -1,1 +1,1 @@
-// education — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'education_repository.dart';

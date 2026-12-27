@@ -1,37 +1,49 @@
-// Geçici en küçük sürüm: Flutter Web derlemesini SPA geri dönüşüyle sunar.
-// SEO ajanı bunu meta enjeksiyonu, sitemap ve önbellek başlıklarıyla genişletecek.
+import 'dart:async';
 import 'dart:io';
 
-import 'package:shelf/shelf.dart';
-import 'package:shelf/shelf_io.dart' as io;
-import 'package:shelf_static/shelf_static.dart';
+import 'package:seo_gateway/seo_gateway.dart';
 
 Future<void> main(List<String> args) async {
-  final webRoot = args.isNotEmpty ? args[0] : '../apps/web/build/web';
-  final port = args.length > 1
-      ? int.parse(args[1])
-      : int.tryParse(Platform.environment['PORT'] ?? '') ?? 8080;
+  if (args.contains('--help') || args.contains('-h')) {
+    stdout.writeln(GatewayConfig.usage);
+    return;
+  }
+  final Gateway gateway;
+  try {
+    gateway = Gateway(GatewayConfig.parse(args, env: Platform.environment, readFile: (path) => File(path).readAsStringSync()));
+  } on ConfigException catch (e) {
+    stderr.writeln(e.message);
+    exitCode = 64;
+    return;
+  }
+  final config = gateway.config;
 
-  final staticHandler =
-      createStaticHandler(webRoot, defaultDocument: 'index.html');
-  final index = File('$webRoot/index.html');
+  final GatewayServer server;
+  try {
+    server = await GatewayServer.start(gateway);
+  } on SocketException catch (e) {
+    stderr.writeln('${config.host}:${config.port} dinlenemedi (port kullanımda olabilir): ${e.osError?.message ?? e.message}');
+    await gateway.close();
+    exitCode = 69;
+    return;
+  }
+  stdout.writeln('TarımHayat: ${config.webRoot} → http://localhost:${server.port}  (site adresi ${config.siteUrl})');
+  if (!config.backend.isConfigured) stdout.writeln('Uyarı: SUPABASE_URL / SUPABASE_KEY verilmedi; sayfalarda yalnızca sabit metinler var.');
+  unawaited(gateway.warmUp());
 
-  Future<Response> handler(Request request) async {
-    final response = await staticHandler(request);
-    final looksLikeFile = request.url.pathSegments.isNotEmpty &&
-        request.url.pathSegments.last.contains('.');
-    if (response.statusCode == 404 && !looksLikeFile) {
-      return Response.ok(
-        index.openRead(),
-        headers: {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-cache',
-        },
-      );
-    }
-    return response;
+  final stop = Completer<void>();
+  void onSignal(ProcessSignal signal) {
+    // İkinci istek beklemeyi keser.
+    if (stop.isCompleted) exit(1);
+    stop.complete();
   }
 
-  final server = await io.serve(handler, InternetAddress.loopbackIPv4, port);
-  stdout.writeln('TarımHayat: $webRoot -> http://localhost:${server.port}');
+  ProcessSignal.sigint.watch().listen(onSignal);
+  if (!Platform.isWindows) ProcessSignal.sigterm.watch().listen(onSignal);
+  await stop.future;
+
+  stdout.writeln('Kapanıyor…');
+  await server.close();
+  await gateway.close();
+  exit(0);
 }

@@ -1,1 +1,1 @@
-// listing — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'listing_repository.dart';

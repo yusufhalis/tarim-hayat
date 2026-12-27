@@ -6,27 +6,27 @@ import '../common/enum_contracts.dart';
 enum VerificationType implements DbEnum, Labeled {
   /// Telefon (SMS kodu).
   phone('phone', 'Telefon', 'Telefon Doğrulandı', 'phone',
-      'SMS ile gönderilen kodla telefon numaranızı doğrulayın.'),
+      'SMS ile gönderilen kodla telefon numaranı doğrula.'),
 
   /// Kimlik (T.C. kimlik / e-Devlet).
   identity('identity', 'Kimlik', 'Kimlik Doğrulandı', 'identity',
-      'T.C. kimlik bilgilerinizle kimliğinizi doğrulayın.'),
+      'T.C. kimlik kartınla kimliğini doğrula.'),
 
   /// ÇKS — Çiftçi Kayıt Sistemi.
   cks('cks', 'ÇKS', 'ÇKS Kayıtlı', 'cks',
-      'Çiftçi Kayıt Sistemi belgenizle üretici olduğunuzu kanıtlayın.'),
+      'Çiftçi Kayıt Sistemi belgenle üretici olduğunu kanıtla.'),
 
   /// Veteriner hekim diploması / oda kaydı.
   vetDiploma('vet_diploma', 'Veteriner Diploması', 'Diploma Onaylı',
-      'diploma', 'Diploma ve oda kayıt belgenizi yükleyin.'),
+      'diploma', 'Diplomanı ya da oda kayıt belgeni yükle.'),
 
   /// Şirket / vergi levhası.
   company('company', 'Şirket Belgesi', 'Kurumsal Onaylı', 'company',
-      'Vergi levhası ya da ticaret sicil belgenizi yükleyin.'),
+      'Vergi levhanı ya da ticaret sicil belgeni yükle.'),
 
   /// Canlı hayvan taşıma yetki belgesi.
   vehiclePermit('vehicle_permit', 'Taşıma Yetki Belgesi', 'Belgeli Araç',
-      'permit', 'Hayvan nakil yetki belgenizi yükleyin.');
+      'permit', 'Hayvan nakil yetki belgeni yükle.');
 
   const VerificationType(
     this.dbValue,
@@ -107,6 +107,7 @@ class VerificationBadges {
     this.identity = false,
     this.cks = false,
     this.professional = false,
+    this.vet = false,
   });
 
   /// Hiç rozeti olmayan kullanıcı.
@@ -124,13 +125,16 @@ class VerificationBadges {
   /// Mesleki belge (diploma / şirket / araç belgesi) doğrulandı.
   final bool professional;
 
+  /// Veteriner diploması onaylandı.
+  final bool vet;
+
   /// "Onaylı satıcı" sayılır mı? Kimlik, ÇKS ya da mesleki belge gerekir
   /// (yalnızca telefon yetmez).
-  bool get isVerified => identity || cks || professional;
+  bool get isVerified => identity || cks || professional || vet;
 
   /// Onaylı rozet sayısı (0 … 4).
   int get count =>
-      (phone ? 1 : 0) + (identity ? 1 : 0) + (cks ? 1 : 0) + (professional ? 1 : 0);
+      (phone ? 1 : 0) + (identity ? 1 : 0) + (cks ? 1 : 0) + (professional || vet ? 1 : 0);
 
   /// Hiç rozet yok mu?
   bool get isEmpty => count == 0;
@@ -141,7 +145,10 @@ class VerificationBadges {
         if (phone) 'Telefon Doğrulandı',
         if (identity) 'Kimlik Doğrulandı',
         if (cks) 'ÇKS Kayıtlı',
-        if (professional) 'Mesleki Belge Onaylı',
+        if (vet)
+          'Diploma Onaylı'
+        else if (professional)
+          'Mesleki Belge Onaylı',
       ];
 
   /// Rozetler `(iconKey, label)` çiftleri olarak.
@@ -149,7 +156,9 @@ class VerificationBadges {
         if (phone) (iconKey: 'phone', label: 'Telefon Doğrulandı'),
         if (identity) (iconKey: 'identity', label: 'Kimlik Doğrulandı'),
         if (cks) (iconKey: 'cks', label: 'ÇKS Kayıtlı'),
-        if (professional)
+        if (vet)
+          (iconKey: 'diploma', label: 'Diploma Onaylı')
+        else if (professional)
           (iconKey: 'diploma', label: 'Mesleki Belge Onaylı'),
       ];
 
@@ -159,12 +168,14 @@ class VerificationBadges {
     bool? identity,
     bool? cks,
     bool? professional,
+    bool? vet,
   }) =>
       VerificationBadges(
         phone: phone ?? this.phone,
         identity: identity ?? this.identity,
         cks: cks ?? this.cks,
         professional: professional ?? this.professional,
+        vet: vet ?? this.vet,
       );
 
   @override
@@ -173,13 +184,14 @@ class VerificationBadges {
       other.phone == phone &&
       other.identity == identity &&
       other.cks == cks &&
-      other.professional == professional;
+      other.professional == professional &&
+      other.vet == vet;
 
   @override
-  int get hashCode => Object.hash(phone, identity, cks, professional);
+  int get hashCode => Object.hash(phone, identity, cks, professional, vet);
 
   @override
   String toString() =>
       'VerificationBadges(phone: $phone, identity: $identity, cks: $cks, '
-      'professional: $professional)';
+      'professional: $professional, vet: $vet)';
 }

@@ -1,170 +1,85 @@
 import 'package:meta/meta.dart';
 
+import '../common/enum_contracts.dart';
 import '../common/fmt.dart';
 import '../common/value_equality.dart';
 
-/// Bildirim tercihleri: kanallar ve konu başlıkları.
-@immutable
-class NotificationPreferences with ValueEquality {
-  /// Tercihleri oluşturur (varsayılan: pazarlama dışında hepsi açık,
-  /// SMS kapalı).
-  const NotificationPreferences({
-    this.push = true,
-    this.email = true,
-    this.sms = false,
-    this.messages = true,
-    this.offers = true,
-    this.listingUpdates = true,
-    this.priceDrops = true,
-    this.herdReminders = true,
-    this.appointments = true,
-    this.announcements = true,
-  });
+/// Kapatılıp açılabilen bildirim kategorileri.
+enum NotificationTopic implements DbEnum, Labeled {
+  /// Yeni mesaj.
+  messages('messages', 'Yeni mesajlar', 'Biri sana yazdığında haber ver'),
 
-  /// Anlık (push / tarayıcı) bildirimleri.
-  final bool push;
+  /// Teklif, başvuru, talep.
+  offers('offers', 'Teklifler ve başvurular', 'Teklif geldiğinde ya da yanıtlandığında haber ver'),
 
-  /// E-posta bildirimleri.
-  final bool email;
-
-  /// SMS bildirimleri.
-  final bool sms;
-
-  /// Yeni mesajlar.
-  final bool messages;
-
-  /// Teklifler ve pazarlık.
-  final bool offers;
-
-  /// İlan onayı / reddi / süre dolumu.
-  final bool listingUpdates;
+  /// İlan onayı, süre bitimi, favori ilan değişikliği.
+  listingUpdates('listing_updates', 'İlan güncellemeleri', 'İlan onayı ve süre bitimi'),
 
   /// Favori ilanlarda fiyat düşüşü.
-  final bool priceDrops;
+  priceDrops('price_drops', 'Fiyat düşüşleri', 'Favori ilanların ucuzlayınca haber ver'),
 
-  /// Aşı ve sürü hatırlatmaları.
-  final bool herdReminders;
+  /// Sürü hatırlatmaları.
+  reminders('reminders', 'Sürü hatırlatmaları', 'Aşı, muayene ve doğum günü yaklaşınca haber ver'),
 
   /// Veteriner randevuları.
-  final bool appointments;
+  appointments('appointments', 'Randevular', 'Randevu onayı ve hatırlatması'),
 
-  /// Platform duyuruları.
-  final bool announcements;
+  /// Duyuru ve kampanyalar.
+  campaigns('campaigns', 'Duyurular', 'Eğitim, webinar ve kampanya haberleri');
 
-  /// Değiştirilmiş kopya.
-  NotificationPreferences copyWith({
-    bool? push,
-    bool? email,
-    bool? sms,
-    bool? messages,
-    bool? offers,
-    bool? listingUpdates,
-    bool? priceDrops,
-    bool? herdReminders,
-    bool? appointments,
-    bool? announcements,
-  }) =>
-      NotificationPreferences(
-        push: push ?? this.push,
-        email: email ?? this.email,
-        sms: sms ?? this.sms,
-        messages: messages ?? this.messages,
-        offers: offers ?? this.offers,
-        listingUpdates: listingUpdates ?? this.listingUpdates,
-        priceDrops: priceDrops ?? this.priceDrops,
-        herdReminders: herdReminders ?? this.herdReminders,
-        appointments: appointments ?? this.appointments,
-        announcements: announcements ?? this.announcements,
-      );
+  const NotificationTopic(this.dbValue, this.label, this.description);
 
   @override
-  List<Object?> get props => [
-        push,
-        email,
-        sms,
-        messages,
-        offers,
-        listingUpdates,
-        priceDrops,
-        herdReminders,
-        appointments,
-        announcements,
-      ];
+  final String dbValue;
+
+  @override
+  final String label;
+
+  /// Ayar satırındaki açıklama.
+  final String description;
 }
 
-/// Hesabın yalnızca sahibine görünen kısmı (KVKK kapsamındaki kişisel
-/// veriler).
+/// Yalnızca hesap sahibinin gördüğü bilgiler.
 @immutable
 class AccountDetails with ValueEquality {
-  /// Hesap ayrıntılarını oluşturur.
+  /// Hesap bilgisi oluşturur.
   const AccountDetails({
     required this.fullName,
-    required this.phone,
+    this.phone,
     this.email,
     this.kvkkConsentAt,
     this.marketingConsent = false,
-    this.showPhoneOnListings = true,
-    this.notifications = const NotificationPreferences(),
+    this.showPhoneOnListings = false,
+    this.mutedTopics = const {},
   });
 
-  /// Ad soyad.
+  /// Yasal ad soyad.
   final String fullName;
 
-  /// Telefon (E.164: `+905321234567`).
-  final String phone;
+  /// Telefon (`+905…`); girilmediyse `null`.
+  final String? phone;
 
-  /// E-posta.
+  /// E-posta; girilmediyse `null`.
   final String? email;
 
-  /// KVKK aydınlatma metni / açık rıza onay zamanı.
+  /// KVKK onayının verildiği an.
   final DateTime? kvkkConsentAt;
 
   /// Ticari ileti izni.
   final bool marketingConsent;
 
-  /// Telefon ilanlarda gösterilsin mi ("Ara" düğmesi)?
+  /// İlanlarda telefon gösterilsin mi?
   final bool showPhoneOnListings;
 
-  /// Bildirim tercihleri.
-  final NotificationPreferences notifications;
+  /// Kapatılmış bildirim kategorileri.
+  final Set<NotificationTopic> mutedTopics;
 
-  /// KVKK onayı verilmiş mi?
-  bool get hasKvkkConsent => kvkkConsentAt != null;
+  /// [topic] bildirimleri açık mı?
+  bool notifies(NotificationTopic topic) => !mutedTopics.contains(topic);
 
-  /// `0532 123 45 67`.
-  String get phonePretty => Fmt.phonePretty(phone);
-
-  /// `0532 *** ** 67`.
-  String get phoneMasked => Fmt.phoneMasked(phone);
-
-  /// Değiştirilmiş kopya (`null` verilen alanlar korunur).
-  AccountDetails copyWith({
-    String? fullName,
-    String? phone,
-    String? email,
-    DateTime? kvkkConsentAt,
-    bool? marketingConsent,
-    bool? showPhoneOnListings,
-    NotificationPreferences? notifications,
-  }) =>
-      AccountDetails(
-        fullName: fullName ?? this.fullName,
-        phone: phone ?? this.phone,
-        email: email ?? this.email,
-        kvkkConsentAt: kvkkConsentAt ?? this.kvkkConsentAt,
-        marketingConsent: marketingConsent ?? this.marketingConsent,
-        showPhoneOnListings: showPhoneOnListings ?? this.showPhoneOnListings,
-        notifications: notifications ?? this.notifications,
-      );
+  /// Okunaklı telefon; yoksa `null`.
+  String? get phonePretty => phone == null ? null : Fmt.phonePretty(phone!);
 
   @override
-  List<Object?> get props => [
-        fullName,
-        phone,
-        email,
-        kvkkConsentAt,
-        marketingConsent,
-        showPhoneOnListings,
-        notifications,
-      ];
+  List<Object?> get props => [fullName, phone, email, kvkkConsentAt, marketingConsent, showPhoneOnListings, mutedTopics];
 }

@@ -60,7 +60,7 @@ class SellerTrust {
     final verification = (badges.phone ? 10 : 0) +
         (badges.identity ? 20 : 0) +
         (badges.cks ? 10 : 0) +
-        (badges.professional ? 10 : 0);
+        (badges.professional || badges.vet ? 10 : 0);
 
     var rating = 0;
     if (ratingCount > 0) {

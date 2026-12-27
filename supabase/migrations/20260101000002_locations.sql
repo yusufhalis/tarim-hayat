@@ -58,8 +58,8 @@ create table public.districts (
 
 comment on table public.districts is 'Türkiye''nin tüm ilçeleri (973). id = kaynak veri kümesindeki resmî ilçe kodu.';
 comment on column public.districts.slug is 'URL parçası; il içinde benzersizdir ("oltu", "merkez").';
-comment on column public.districts.lat is 'İlçe merkezinin enlemi; kaynak veri kümesinde yoksa NULL (il merkezi kullanılır).';
-comment on column public.districts.lng is 'İlçe merkezinin boylamı; kaynak veri kümesinde yoksa NULL.';
+comment on column public.districts.lat is 'İlçe merkezinin enlemi (GeoNames, CC BY 4.0); yoksa il merkezi kullanılır.';
+comment on column public.districts.lng is 'İlçe merkezinin boylamı (GeoNames, CC BY 4.0).';
 
 create index districts_province_idx on public.districts (province_id, name_normalized);
 create index districts_name_prefix_idx on public.districts (name_normalized text_pattern_ops);
@@ -107,28 +107,18 @@ as $$
   with pt as (
     select extensions.st_setsrid(extensions.st_makepoint(p_lng, p_lat), 4326)::extensions.geography as g
   ),
-  pr as (
-    select p.id, p.name, p.slug, extensions.st_distance(p.geog, pt.g) as meters
-    from public.provinces p, pt
-    order by p.geog <-> pt.g
-    limit 1
-  ),
   di as (
-    select d.id, d.name, d.slug, d.province_id, extensions.st_distance(d.geog, pt.g) as meters
+    select d.id, d.name, d.province_id, extensions.st_distance(d.geog, pt.g) as meters
     from public.districts d, pt
     where d.geog is not null
     order by d.geog <-> pt.g
     limit 1
   )
   select jsonb_build_object(
-    'province_id', coalesce((select province_id from di where di.meters < pr.meters), pr.id),
-    'province_name', (select p2.name from public.provinces p2
-                      where p2.id = coalesce((select province_id from di where di.meters < pr.meters), pr.id)),
-    'district_id', (select id from di where di.meters < pr.meters),
-    'district_name', (select name from di where di.meters < pr.meters),
-    'distance_km', round((least(pr.meters, coalesce((select meters from di), pr.meters)) / 1000.0)::numeric, 1)
+    'province_id', p.id, 'province_name', p.name, 'district_id', di.id, 'district_name', di.name,
+    'distance_km', round((di.meters / 1000.0)::numeric, 1)
   )
-  from pr
+  from di join public.provinces p on p.id = di.province_id
   where p_lat between -90 and 90 and p_lng between -180 and 180
 $$;
 

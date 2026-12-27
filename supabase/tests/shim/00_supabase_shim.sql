@@ -6,7 +6,7 @@
 --    • roller        : anon, authenticated, service_role
 --    • auth şeması   : auth.users, auth.uid(), auth.role(), auth.jwt()
 --    • storage şeması: storage.buckets, storage.objects, storage.foldername()
---    • realtime      : supabase_realtime yayını
+--    • realtime      : supabase_realtime yayını, realtime.messages, send(), topic()
 --    • pg_cron       : cron.schedule() / cron.unschedule() (yalnızca kayıt tutar)
 --    • PostGIS       : extensions.geography / geometry + kullanılan ST_* işlevleri
 --                      (nokta + haversine; gerçek PostGIS'in yerine GEÇMEZ)
@@ -47,14 +47,26 @@ create schema if not exists cron;
 grant usage on schema public, extensions to anon, authenticated, service_role;
 grant usage on schema auth, storage to anon, authenticated, service_role;
 
--- Supabase varsayılanı: public şemasındaki nesnelere API rollerinin erişimi
--- GRANT ile açıktır; asıl koruma RLS politikalarıdır.
+-- Supabase'in ESKİ projelerinde public şemasındaki her yeni tablo API rollerine
+-- kendiliğinden açılır; YENİ projelerinde (30 Mayıs 2026 sonrası) açılmaz.
+-- Migration'lar iki durumda da aynı sonucu vermelidir:
+--   run_local.sh                  → yeni proje davranışı (varsayılan yetki yok)
+--   run_local.sh --legacy-grants  → eski proje davranışı (her şey açık başlar)
+\if :legacy_grants
 alter default privileges in schema public
   grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public
   grant all on sequences to anon, authenticated, service_role;
 alter default privileges in schema public
   grant execute on functions to anon, authenticated, service_role;
+\else
+alter default privileges in schema public
+  revoke all on tables from anon, authenticated, service_role;
+alter default privileges in schema public
+  revoke all on sequences from anon, authenticated, service_role;
+alter default privileges in schema public
+  revoke execute on functions from anon, authenticated, service_role;
+\endif
 
 -- ── Gerçek (imzalı) contrib eklentileri ────────────────────────────────────
 create extension if not exists pg_trgm with schema extensions;
@@ -156,6 +168,18 @@ alter table storage.buckets enable row level security;
 alter table storage.objects enable row level security;
 grant all on storage.buckets, storage.objects to anon, authenticated, service_role;
 
+-- Gerçek sunucudaki koruma: dosya satırı SQL ile doğrudan silinemez (yalnızca Depolama API'si siler).
+create or replace function storage.protect_delete() returns trigger
+language plpgsql as $$
+begin
+  if coalesce(current_setting('storage.allow_delete_query', true), 'false') <> 'true' then
+    raise exception 'Direct deletion from storage tables is not allowed. Use the Storage API instead.' using errcode = '42501';
+  end if;
+  return null;
+end $$;
+create or replace trigger protect_objects_delete before delete on storage.objects
+  for each statement execute function storage.protect_delete();
+
 create or replace function storage.foldername(name text) returns text[]
 language sql immutable
 as $$
@@ -182,6 +206,38 @@ begin
   end if;
 end
 $$;
+
+create schema if not exists realtime;
+grant usage on schema realtime to anon, authenticated, service_role;
+
+create table if not exists realtime.messages (
+  id uuid not null default gen_random_uuid(),
+  topic text not null,
+  extension text not null,
+  payload jsonb,
+  event text,
+  private boolean default false,
+  updated_at timestamp not null default now(),
+  inserted_at timestamp not null default now(),
+  primary key (id, inserted_at)
+);
+alter table realtime.messages enable row level security;
+grant select, insert on realtime.messages to anon, authenticated, service_role;
+
+create or replace function realtime.topic() returns text
+language sql stable
+as $$ select nullif(current_setting('realtime.topic', true), '') $$;
+
+create or replace function realtime.send(payload jsonb, event text, topic text, private boolean default true)
+returns void
+language plpgsql
+as $$
+begin
+  insert into realtime.messages (payload, event, topic, private, extension)
+  values (payload, event, topic, private, 'broadcast');
+end
+$$;
+grant execute on function realtime.topic() to anon, authenticated, service_role;
 
 -- ── pg_cron taklidi ────────────────────────────────────────────────────────
 create table if not exists cron.job (

@@ -10,6 +10,7 @@ environment:
 dependencies:
   core_domain: any
   collection: ^1.19.1
+  http: ^1.6.0
   meta: ^1.17.0
   riverpod: ^3.5.0
   supabase: ^2.16.7

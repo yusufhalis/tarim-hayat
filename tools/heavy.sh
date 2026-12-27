@@ -49,7 +49,7 @@ while [ -z "$slot" ]; do
 done
 
 echo "$$ $*" > "$slot/owner" 2>/dev/null || true
-( while kill -0 $$ 2>/dev/null; do touch "$slot" 2>/dev/null || exit 0; sleep 20; done ) &
+( while kill -0 $$ 2>/dev/null; do touch "$slot" 2>/dev/null || exit 0; sleep 20; done ) >/dev/null 2>&1 &
 hb=$!
 cleanup() {
   kill "$hb" 2>/dev/null || true

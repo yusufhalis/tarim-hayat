@@ -1,1 +1,1 @@
-// market — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'market_repository.dart';

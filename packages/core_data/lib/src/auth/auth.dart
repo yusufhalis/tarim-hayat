@@ -1,1 +1,1 @@
-// auth — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'auth_repository.dart';

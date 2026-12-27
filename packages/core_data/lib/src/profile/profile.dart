@@ -1,1 +1,1 @@
-// profile — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'profile_repository.dart';

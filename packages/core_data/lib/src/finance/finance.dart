@@ -1,1 +1,1 @@
-// finance — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'finance_repository.dart';

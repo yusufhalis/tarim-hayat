@@ -1,1 +1,1 @@
-// admin — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'admin_repository.dart';

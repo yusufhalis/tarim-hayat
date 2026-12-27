@@ -1,1 +1,1 @@
-// engagement — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'engagement_repository.dart' hide reviewFromJson;

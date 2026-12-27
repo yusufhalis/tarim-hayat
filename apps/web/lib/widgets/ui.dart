@@ -1,13 +1,23 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:core_data/core_data.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../app/icons.dart';
-import '../data/data.dart';
 
-export '../data/data.dart' show fmtInt, fmtTl;
+/// 12500 → "12.500"
+String fmtInt(num v) => Fmt.count(v);
+
+/// 12500 → "12.500 TL"
+String fmtTl(num v) => '${Fmt.count(v)} TL';
+
+/// Kuruşu varsa iki haneli: 25,5 → "25,50"; 9500 → "9.500"
+String priceText(num v) => Fmt.number(v, decimals: v % 1 == 0 ? 0 : 2, trimZeros: false);
 
 // ───────────────────────────────────────────────────────────── Tonlar
 enum Tone { brand, gold, sky, danger, warning, success, neutral }
@@ -26,6 +36,17 @@ enum Tone { brand, gold, sky, danger, warning, success, neutral }
 }
 
 // ───────────────────────────────────────────────────────────── Sayfa iskeleti
+/// Tarayıcı sekmesindeki başlık.
+class PageTitle extends StatelessWidget {
+  const PageTitle(this.title, {super.key, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Title(title: '$title • TarımHayat', color: context.c.brand, child: child);
+}
+
 /// Kaydırılabilir, ortalanmış sayfa gövdesi.
 class PageBody extends StatelessWidget {
   const PageBody({super.key, required this.children, this.maxWidth = ThBreakpoints.appMax});
@@ -194,7 +215,9 @@ class AppBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[Icon(icon, size: 12.5, color: foreground), const SizedBox(width: 4)],
-          Text(label, style: context.tt.labelSm.copyWith(color: foreground, fontSize: 11.5, height: 1.1)),
+          Flexible(
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSm.copyWith(color: foreground, fontSize: 11.5, height: 1.1)),
+          ),
         ],
       ),
     );
@@ -225,18 +248,41 @@ class IconLabel extends StatelessWidget {
   }
 }
 
+/// Tek satırlık kısa yazı: sığmazsa kesilmek yerine biraz küçülür. Çok uzunsa sonu yine kesilir.
+class FitText extends StatelessWidget {
+  const FitText(this.text, {super.key, required this.style, this.alignment = Alignment.centerLeft});
+
+  final String text;
+  final TextStyle style;
+  final Alignment alignment;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (_, box) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: alignment,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth * 1.4),
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          ),
+        ),
+      );
+}
+
 class InitialsAvatar extends StatelessWidget {
-  const InitialsAvatar(this.name, {super.key, this.size = 40, this.verified = false});
+  const InitialsAvatar(this.name, {super.key, this.size = 40, this.verified = false, this.photo});
 
   final String name;
   final double size;
   final bool verified;
 
+  /// Profil fotoğrafının depodaki yolu; yoksa baş harfler görünür.
+  final String? photo;
+
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    final parts = name.replaceAll('Vet. Hek. ', '').trim().split(RegExp(r'\s+'));
-    final initials = parts.length == 1 ? parts.first.characters.take(2).toString() : '${parts.first.characters.first}${parts.last.characters.first}';
+    final initials = TrText.initials(name.replaceAll('Vet. Hek. ', ''));
     final hue = c.chart[name.codeUnits.fold<int>(0, (a, b) => a + b) % c.chart.length];
     return SizedBox(
       width: size,
@@ -255,6 +301,7 @@ class InitialsAvatar extends StatelessWidget {
             ),
             child: Text(initials, style: context.tt.label.copyWith(color: hue, fontSize: size * 0.36, height: 1)),
           ),
+          if (photo != null) Positioned.fill(child: ClipOval(child: StoredImage(photo!, bucket: FileBucket.avatars, quiet: true))),
           if (verified)
             Positioned(
               right: -3,
@@ -400,10 +447,6 @@ class AppImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bytes = uploadedImages[path];
-    if (bytes != null) {
-      return Image.memory(bytes, fit: fit, alignment: alignment, gaplessPlayback: true);
-    }
     return Image.asset(
       'assets/images/$path',
       package: 'core_ui',
@@ -418,8 +461,40 @@ class AppImage extends StatelessWidget {
   }
 }
 
+/// Dosya deposundaki herkese açık görsel (ilan fotoğrafı, profil fotoğrafı, kurum logosu).
+class StoredImage extends ConsumerWidget {
+  const StoredImage(this.path, {super.key, this.bucket = FileBucket.listingPhotos, this.small = false, this.quiet = false, this.fit = BoxFit.cover});
+
+  final String path;
+  final FileBucket bucket;
+
+  /// Kart boyundaki küçük kopya.
+  final bool small;
+
+  /// Yüklenemezse boş görsel simgesi yerine hiçbir şey gösterme.
+  final bool quiet;
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final blank = quiet ? const SizedBox.shrink() : ColoredBox(color: context.c.fill, child: const SizedBox.expand());
+    return Image.network(
+      ref.watch(fileStoreProvider).publicUrl(bucket, small ? thumbPath(path) : path),
+      fit: fit,
+      gaplessPlayback: true,
+      frameBuilder: (context, child, frame, sync) => sync || frame != null ? child : blank,
+      errorBuilder: (context, _, _) => quiet
+          ? blank
+          : ColoredBox(
+              color: context.c.fill,
+              child: Center(child: Icon(AppIcons.image, color: context.c.textMuted)),
+            ),
+    );
+  }
+}
+
 /// Hap biçimli sekme (mobil tasarımdaki "İş Arayan | İş Veren").
-class PillTabs extends StatelessWidget {
+class PillTabs extends StatefulWidget {
   const PillTabs({super.key, required this.labels, required this.index, required this.onChanged, this.expand = false});
 
   final List<String> labels;
@@ -428,12 +503,45 @@ class PillTabs extends StatelessWidget {
   final bool expand;
 
   @override
+  State<PillTabs> createState() => _PillTabsState();
+}
+
+class _PillTabsState extends State<PillTabs> {
+  late List<GlobalKey> _items = _newItems();
+
+  List<GlobalKey> _newItems() => [for (final _ in widget.labels) GlobalKey()];
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal(Duration.zero);
+  }
+
+  @override
+  void didUpdateWidget(PillTabs old) {
+    super.didUpdateWidget(old);
+    if (old.labels.length != widget.labels.length) _items = _newItems();
+    if (old.index != widget.index) _reveal(ThMotion.base);
+  }
+
+  /// Dar ekranda sekmeler yana kayar; seçili olan görünür yere getirilir.
+  void _reveal(Duration duration) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.index < 0) return;
+        final item = _items[widget.index].currentContext?.findRenderObject();
+        final position = Scrollable.maybeOf(context, axis: Axis.horizontal)?.position;
+        if (item != null && position != null) unawaited(position.ensureVisible(item, alignment: 0.5, duration: duration, curve: ThMotion.standard));
+      });
+
+  @override
   Widget build(BuildContext context) {
     final c = context.c;
+    final PillTabs(:labels, :index, :onChanged, :expand) = widget;
+    final side = expand ? 6.0 : (context.isMobile ? 14.0 : 20.0);
     final items = <Widget>[
       for (var i = 0; i < labels.length; i++)
         _maybeExpand(
           MouseRegion(
+            key: _items[i],
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
               onTap: () => onChanged(i),
@@ -441,7 +549,7 @@ class PillTabs extends StatelessWidget {
                 duration: ThMotion.base,
                 curve: ThMotion.standard,
                 alignment: Alignment.center,
-                padding: EdgeInsets.symmetric(horizontal: expand ? 6 : 20, vertical: 10),
+                padding: EdgeInsets.symmetric(horizontal: side, vertical: 10),
                 decoration: BoxDecoration(
                   color: i == index ? c.brand : Colors.transparent,
                   borderRadius: ThRadius.brPill,
@@ -464,7 +572,7 @@ class PillTabs extends StatelessWidget {
     );
   }
 
-  Widget _maybeExpand(Widget w) => expand ? Expanded(child: w) : w;
+  Widget _maybeExpand(Widget w) => widget.expand ? Expanded(child: w) : w;
 }
 
 /// Seçilebilir çip (kategori / filtre).
@@ -537,14 +645,13 @@ class StatTile extends StatelessWidget {
                   decoration: BoxDecoration(color: bg, borderRadius: ThRadius.brSm),
                   child: Icon(icon, size: 20, color: fg),
                 ),
-              const Spacer(),
-              if (delta != null) DeltaBadge(delta!),
+              Expanded(child: delta == null ? const SizedBox.shrink() : Align(alignment: Alignment.centerRight, child: FittedBox(fit: BoxFit.scaleDown, child: DeltaBadge(delta!)))),
             ],
           ),
           const SizedBox(height: 14),
           FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: tt.h2.copyWith(color: c.textStrong))),
           const SizedBox(height: 2),
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
+          FitText(label, style: tt.bodySm.copyWith(color: c.textSecondary)),
           if (footer != null) ...[const SizedBox(height: 10), footer!],
         ],
       ),
@@ -661,7 +768,9 @@ class ResponsiveGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final cols = math.max(1, math.min(maxColumns, ((width + gap) / (minItemWidth + gap)).floor()));
+        var cols = math.max(1, math.min(maxColumns, ((width + gap) / (minItemWidth + gap)).floor()));
+        // Dört küçük kutu üçe bir değil, ikiye iki dizilir.
+        if (cols == 3 && children.length == 4 && minItemWidth < 200) cols = 2;
         final itemWidth = (width - gap * (cols - 1)) / cols;
         return Wrap(
           spacing: gap,
@@ -830,6 +939,21 @@ class LineAreaChart extends StatelessWidget {
   }
 }
 
+/// Grafik ekseni: çizgiler yuvarlak değerlere oturur, eksi değer içermeyen veride
+/// eksen sıfırın altına inmez.
+({double lo, double hi, double step}) chartAxis(double min, double max) {
+  final raw = (max - min < 1e-9 ? math.max(max.abs() * 0.2, 4) : max - min) / 4;
+  final unit = math.pow(10, (math.log(raw) / math.ln10).floor()).toDouble();
+  final step = unit * const <int>[1, 2, 5, 10].firstWhere((m) => m * unit >= raw * 0.999);
+  var lo = (min / step + 1e-9).floor() * step;
+  var hi = (max / step - 1e-9).ceil() * step;
+  if (hi - lo < step / 2) {
+    lo -= 2 * step;
+    hi += 2 * step;
+  }
+  return (lo: min >= 0 && lo < 0 ? 0 : lo, hi: hi, step: step);
+}
+
 class _LinePainter extends CustomPainter {
   _LinePainter({required this.values, required this.secondary, required this.labels, required this.color, required this.secondaryColor, required this.grid, required this.labelStyle, required this.unit, required this.progress, required this.dotFill});
 
@@ -864,27 +988,23 @@ class _LinePainter extends CustomPainter {
     const bottom = 24.0;
     const top = 8.0;
     final all = <double>[...values, ...?secondary];
-    var lo = all.reduce(math.min);
-    var hi = all.reduce(math.max);
-    final pad = (hi - lo).abs() < 1e-9 ? 1.0 : (hi - lo) * 0.14;
-    lo -= pad;
-    hi += pad;
+    final (:lo, :hi, :step) = chartAxis(all.reduce(math.min), all.reduce(math.max));
     final chart = Rect.fromLTRB(left, top, size.width - 6, size.height - bottom);
 
     // Izgara ve y ekseni etiketleri
     final gridPaint = Paint()
       ..color = grid
       ..strokeWidth = 1;
-    for (var i = 0; i <= 4; i++) {
-      final y = chart.bottom - chart.height * i / 4;
+    final lines = ((hi - lo) / step).round();
+    for (var i = 0; i <= lines; i++) {
+      final y = chart.bottom - chart.height * i / lines;
       canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
-      final v = lo + (hi - lo) * i / 4;
-      _text(canvas, '${fmtInt(v)}$unit', Offset(chart.left - 8, y), right: true);
+      _text(canvas, '${Fmt.number(lo + step * i, decimals: step < 1 ? 2 : 0)}$unit', Offset(chart.left - 8, y), right: true);
     }
     // x ekseni etiketleri
-    if (labels.isNotEmpty) {
-      final step = math.max(1, (labels.length / 6).ceil());
-      for (var i = 0; i < labels.length; i += step) {
+    if (labels.length > 1) {
+      final every = math.max(1, (labels.length / 6).ceil());
+      for (var i = 0; i < labels.length; i += every) {
         final x = chart.left + chart.width * i / (labels.length - 1);
         _text(canvas, labels[i], Offset(x, size.height - 8), center: true);
       }
@@ -996,9 +1116,12 @@ class _BarPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (a.isEmpty) {
+      return;
+    }
     const left = 40.0;
     const bottom = 24.0;
-    final hi = [...a, ...b].reduce(math.max) * 1.12;
+    final hi = math.max(1.0, [...a, ...b].reduce(math.max) * 1.12);
     final chart = Rect.fromLTRB(left, 6, size.width - 4, size.height - bottom);
     final gridPaint = Paint()
       ..color = grid
@@ -1030,7 +1153,7 @@ class _BarPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _BarPainter old) => old.progress != progress || old.colorA != colorA || old.grid != grid;
+  bool shouldRepaint(covariant _BarPainter old) => old.progress != progress || old.a != a || old.b != b || old.colorA != colorA || old.grid != grid;
 }
 
 class DonutSegment {
@@ -1083,7 +1206,7 @@ class DonutChart extends StatelessWidget {
                 Container(width: 10, height: 10, decoration: BoxDecoration(color: s.color, borderRadius: BorderRadius.circular(3))),
                 const SizedBox(width: 8),
                 Expanded(child: Text(s.label, style: context.tt.bodySm.copyWith(color: c.textSecondary))),
-                Text('%${(s.value / total * 100).round()}', style: context.tt.labelSm.copyWith(color: c.text)),
+                Text(total <= 0 ? '%0' : '%${(s.value / total * 100).round()}', style: context.tt.labelSm.copyWith(color: c.text)),
               ],
             ),
           ),
@@ -1119,6 +1242,9 @@ class _DonutPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = stroke,
     );
+    if (total <= 0) {
+      return;
+    }
     var start = -math.pi / 2;
     const gap = 0.045;
     for (final s in segments) {
@@ -1141,7 +1267,7 @@ class _DonutPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DonutPainter old) => old.progress != progress || old.track != track;
+  bool shouldRepaint(covariant _DonutPainter old) => old.progress != progress || old.segments != segments || old.track != track;
 }
 
 /// Grafik açıklaması (renkli nokta + etiket).
@@ -1164,12 +1290,34 @@ class LegendDot extends StatelessWidget {
   }
 }
 
-/// Örnek içerik etiketi.
-class SampleNote extends StatelessWidget {
-  const SampleNote({super.key, this.text = 'Örnek veri'});
+/// Form alanı başlığı.
+class FieldLabel extends StatelessWidget {
+  const FieldLabel(this.text, {super.key});
 
   final String text;
 
   @override
-  Widget build(BuildContext context) => AppBadge(text, tone: Tone.neutral, icon: AppIcons.info);
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Text(text, style: context.tt.label.copyWith(color: context.c.text)),
+      );
+}
+
+/// Başlıklı form alanı. Başlık ekran okuyucuda da alanın adıdır; ipucu yazı girilince
+/// kaybolsa da alanın ne olduğu okunur.
+class LabeledField extends StatelessWidget {
+  const LabeledField(this.label, {super.key, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(child: FieldLabel(label)),
+          Semantics(label: label, child: child),
+        ],
+      );
 }

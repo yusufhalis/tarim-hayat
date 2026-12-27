@@ -32,7 +32,7 @@ create table public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   role public.user_role not null default 'producer',
   display_name text not null check (char_length(display_name) between 2 and 60),
-  avatar_url text,
+  avatar_path text check (avatar_path is null or char_length(avatar_path) <= 300),
   bio text check (bio is null or char_length(bio) <= 1000),
   province_id smallint references public.provinces (id),
   district_id integer references public.districts (id),
@@ -48,6 +48,7 @@ create table public.profiles (
   identity_verified boolean not null default false,
   cks_verified boolean not null default false,
   professional_verified boolean not null default false,
+  vet_verified boolean not null default false,
   -- Türetilmiş sayaçlar: yalnızca tetikleyiciler değiştirir
   rating_avg numeric(3, 2) not null default 0 check (rating_avg between 0 and 5),
   rating_count integer not null default 0 check (rating_count >= 0),
@@ -71,6 +72,8 @@ comment on column public.profiles.phone_verified is 'Rozet: telefon SMS ile doğ
 comment on column public.profiles.identity_verified is 'Rozet: kimlik doğrulandı. Yalnızca personel onayıyla değişir.';
 comment on column public.profiles.cks_verified is 'Rozet: ÇKS (Çiftçi Kayıt Sistemi) kaydı doğrulandı.';
 comment on column public.profiles.professional_verified is 'Rozet: meslekî belge doğrulandı (veteriner diploması, şirket, nakil yetki belgesi).';
+comment on column public.profiles.vet_verified is 'Veteriner diploması / oda kaydı onaylandı. Veteriner ilanlarındaki "Diploma doğrulandı" rozetinin tek kaynağı budur (rol değil).';
+comment on column public.profiles.avatar_path is 'avatars kovasındaki dosya yolu (<uid>/<dosya>).';
 comment on column public.profiles.rating_avg is 'Değerlendirme ortalaması (1..5); reviews tetikleyicisi günceller.';
 comment on column public.profiles.rating_count is 'Değerlendirme sayısı; reviews tetikleyicisi günceller.';
 comment on column public.profiles.listing_count is 'Yayındaki (active) ilan sayısı; listings tetikleyicisi günceller.';
@@ -108,6 +111,7 @@ create table public.profile_private (
   notify_listing_updates boolean not null default true,
   notify_price_drops boolean not null default true,
   notify_reminders boolean not null default true,
+  notify_appointments boolean not null default true,
   notify_campaigns boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -121,7 +125,9 @@ comment on column public.profile_private.email is 'E-posta. auth.users ile eşit
 comment on column public.profile_private.kvkk_consent_at is 'KVKK aydınlatma metninin onaylandığı an. record_kvkk_consent() ile yazılır.';
 comment on column public.profile_private.show_phone_on_listings is 'true ise giriş yapmış kullanıcılar reveal_seller_phone() ile telefonu görebilir.';
 comment on column public.profile_private.notify_messages is 'Bildirim tercihi: yeni mesaj.';
-comment on column public.profile_private.notify_reminders is 'Bildirim tercihi: aşı / randevu hatırlatmaları.';
+comment on column public.profile_private.notify_reminders is 'Bildirim tercihi: aşı ve sürü görevi hatırlatmaları.';
+comment on column public.profile_private.notify_appointments is 'Bildirim tercihi: veteriner randevuları ve acil çağrılar.';
+comment on column public.profile_private.notify_campaigns is 'Bildirim tercihi: haftalık bülten ve kampanyalar.';
 
 create trigger profile_private_set_updated_at
   before update on public.profile_private
@@ -133,7 +139,7 @@ create table public.organizations (
   name text not null check (char_length(name) between 2 and 120),
   slug text not null unique,
   type public.organization_type not null,
-  logo_url text,
+  logo_path text check (logo_path is null or char_length(logo_path) <= 300),
   description text check (description is null or char_length(description) <= 2000),
   province_id smallint references public.provinces (id),
   district_id integer references public.districts (id),
@@ -298,118 +304,14 @@ comment on table private.phone_reveals is
 create index phone_reveals_target_idx on private.phone_reveals (target_id, created_at desc);
 create index phone_reveals_viewer_idx on private.phone_reveals (viewer_id, created_at desc);
 
--- ════════════════════════════════════════════════════════════════════════════
---  RLS
--- ════════════════════════════════════════════════════════════════════════════
+-- RLS: bu dosyadaki tablolara API rolleri doğrudan erişemez; 05_platform hepsini
+-- private.lock_tables() ile kapatır. Okuma ve yazma aşağıdaki RPC'ler üzerindendir.
 alter table public.profiles enable row level security;
 alter table public.profile_private enable row level security;
 alter table public.organizations enable row level security;
 alter table public.organization_members enable row level security;
 alter table public.verification_requests enable row level security;
 alter table public.user_blocks enable row level security;
-
--- profiles: herkes okur (kapatılmış hesaplar hariç); sahibi yalnızca zararsız
--- sütunları günceller (sütun yetkileri aşağıda). INSERT/DELETE yok: satırı
--- auth.users tetikleyicisi açar, auth.users silinince kendiliğinden gider.
-create policy profiles_select_public on public.profiles
-  for select to anon, authenticated
-  using (deleted_at is null or id = (select auth.uid()) or (select private.is_staff()));
-
-create policy profiles_update_own on public.profiles
-  for update to authenticated
-  using (id = (select auth.uid()))
-  with check (id = (select auth.uid()));
-
-revoke insert, update, delete, truncate, references, trigger on public.profiles from anon, authenticated;
-grant update (role, display_name, avatar_url, bio, province_id, district_id, lat, lng)
-  on public.profiles to authenticated;
-
--- profile_private: yalnızca sahibi (ve personel) okur.
-create policy profile_private_select_own on public.profile_private
-  for select to authenticated
-  using (user_id = (select auth.uid()) or (select private.is_staff()));
-
-create policy profile_private_update_own on public.profile_private
-  for update to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()));
-
-revoke all on public.profile_private from anon;
-revoke insert, update, delete, truncate, references, trigger on public.profile_private from authenticated;
-grant update (
-  full_name, marketing_consent, show_phone_on_listings,
-  notify_messages, notify_offers, notify_listing_updates,
-  notify_price_drops, notify_reminders, notify_campaigns
-) on public.profile_private to authenticated;
-
--- organizations: herkes okur; giriş yapan açar; sahibi / yöneticisi günceller.
-create policy organizations_select_public on public.organizations
-  for select to anon, authenticated
-  using (deleted_at is null or owner_id = (select auth.uid()) or (select private.is_staff()));
-
-create policy organizations_insert_own on public.organizations
-  for insert to authenticated
-  with check (owner_id = (select auth.uid()));
-
-create policy organizations_update_admins on public.organizations
-  for update to authenticated
-  using (owner_id = (select auth.uid()) or (select private.org_role(id)) in ('owner', 'admin'))
-  with check (owner_id = (select auth.uid()) or (select private.org_role(id)) in ('owner', 'admin'));
-
-revoke insert, update, delete, truncate, references, trigger on public.organizations from anon, authenticated;
-grant insert (name, type, logo_url, description, province_id, district_id, lat, lng, owner_id)
-  on public.organizations to authenticated;
-grant update (name, logo_url, description, province_id, district_id, lat, lng, deleted_at)
-  on public.organizations to authenticated;
-
--- organization_members: üyeler birbirini görür; sahibi / yöneticisi yönetir.
-create policy organization_members_select on public.organization_members
-  for select to authenticated
-  using (user_id = (select auth.uid())
-         or (select private.org_role(organization_id)) is not null
-         or (select private.is_staff()));
-
-create policy organization_members_insert on public.organization_members
-  for insert to authenticated
-  with check ((select private.org_role(organization_id)) in ('owner', 'admin') and role <> 'owner');
-
-create policy organization_members_update on public.organization_members
-  for update to authenticated
-  using ((select private.org_role(organization_id)) in ('owner', 'admin') and role <> 'owner')
-  with check ((select private.org_role(organization_id)) in ('owner', 'admin') and role <> 'owner');
-
-create policy organization_members_delete on public.organization_members
-  for delete to authenticated
-  using (role <> 'owner'
-         and (user_id = (select auth.uid())
-              or (select private.org_role(organization_id)) in ('owner', 'admin')));
-
-revoke all on public.organization_members from anon;
-revoke truncate, references, trigger on public.organization_members from authenticated;
-
--- verification_requests: sahibi başvurur ve kendi başvurularını görür.
-create policy verification_requests_select on public.verification_requests
-  for select to authenticated
-  using (user_id = (select auth.uid()) or (select private.is_staff()));
-
-create policy verification_requests_insert_own on public.verification_requests
-  for insert to authenticated
-  with check (user_id = (select auth.uid()) and status = 'pending');
-
-revoke all on public.verification_requests from anon;
-revoke insert, update, delete, truncate, references, trigger on public.verification_requests from authenticated;
-grant insert (type, document_path, note) on public.verification_requests to authenticated;
-
--- user_blocks: yalnızca engelleyen görür / yönetir.
-create policy user_blocks_select_own on public.user_blocks
-  for select to authenticated using (blocker_id = (select auth.uid()));
-create policy user_blocks_insert_own on public.user_blocks
-  for insert to authenticated with check (blocker_id = (select auth.uid()));
-create policy user_blocks_delete_own on public.user_blocks
-  for delete to authenticated using (blocker_id = (select auth.uid()));
-
-revoke all on public.user_blocks from anon;
-revoke update, truncate, references, trigger on public.user_blocks from authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════════
 --  Auth bütünleşmesi
@@ -432,7 +334,8 @@ comment on function private.short_display_name(text) is
 
 -- Yeni auth kullanıcısı → profiles + profile_private.
 -- raw_user_meta_data alanları: role, full_name, display_name, kvkk_consent (bool),
--- kvkk_version, marketing_consent (bool), province_id, district_id
+-- kvkk_version, marketing_consent (bool), province_id, district_id, phone
+-- (phone: e-posta ile kayıtta iletişim numarası; SMS ile doğrulanana kadar rozetsizdir)
 create or replace function private.handle_new_user()
 returns trigger
 language plpgsql
@@ -478,7 +381,7 @@ begin
     kvkk_consent_at, kvkk_consent_version, marketing_consent, marketing_consent_at
   )
   values (
-    new.id, v_full_name, new.phone, new.email,
+    new.id, v_full_name, private.normalize_phone(coalesce(new.phone, v_meta ->> 'phone')), new.email,
     case when v_kvkk then now() end,
     case when v_kvkk then coalesce(nullif(v_meta ->> 'kvkk_version', ''), '1') end,
     v_marketing,
@@ -503,7 +406,7 @@ as $$
 begin
   if new.phone is distinct from old.phone or new.email is distinct from old.email then
     update public.profile_private
-    set phone = new.phone, email = new.email
+    set phone = coalesce(private.normalize_phone(new.phone), phone), email = new.email
     where user_id = new.id;
   end if;
   if (new.phone_confirmed_at is not null) is distinct from (old.phone_confirmed_at is not null)
@@ -532,8 +435,227 @@ create trigger th_on_auth_user_contact_changed
   for each row execute function private.handle_user_contact_change();
 
 -- ════════════════════════════════════════════════════════════════════════════
---  RPC
+--  JSON biçimleri (diğer modüller de kullanır)
 -- ════════════════════════════════════════════════════════════════════════════
+-- Herkese açık satıcı / kullanıcı özeti (Dart: SellerSummary).
+create or replace function private.profile_card_json(p_user_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+  select jsonb_build_object(
+    'id', p.id,
+    'display_name', case when p.deleted_at is null then p.display_name else 'Ayrılmış üye' end,
+    'avatar_path', p.avatar_path,
+    'role', p.role,
+    'organization_name', o.name,
+    'organization_type', o.type,
+    'phone_verified', p.phone_verified,
+    'identity_verified', p.identity_verified,
+    'cks_verified', p.cks_verified,
+    'professional_verified', p.professional_verified,
+    'vet_verified', p.vet_verified,
+    'rating_avg', p.rating_avg,
+    'rating_count', p.rating_count,
+    'listing_count', p.listing_count,
+    'response_rate', p.response_rate,
+    'response_time_minutes', p.response_time_minutes,
+    'last_seen_at', p.last_seen_at,
+    'member_since', p.created_at)
+  from public.profiles p
+  left join public.organizations o on o.id = p.organization_id and o.deleted_at is null
+  where p.id = p_user_id
+$$;
+
+comment on function private.profile_card_json(uuid) is
+  'Herkese açık kullanıcı özeti: ad, rol, rozetler, puan, üyelik. Telefon / e-posta / ad-soyad ASLA eklenmez.';
+
+create or replace function private.place_json(p_province_id integer, p_district_id integer)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+  select jsonb_build_object(
+    'province_id', p.id, 'province_name', p.name,
+    'district_id', d.id, 'district_name', d.name)
+  from public.provinces p
+  left join public.districts d on d.id = p_district_id and d.province_id = p.id
+  where p.id = p_province_id
+$$;
+
+comment on function private.place_json(integer, integer) is 'Konum etiketi: {province_id, province_name, district_id, district_name}.';
+
+-- İl / ilçe çiftini doğrular (ilçe o ile ait mi?).
+create or replace function private.check_place(p_province_id integer, p_district_id integer)
+returns void
+language plpgsql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+begin
+  if p_province_id is null and p_district_id is null then
+    return;
+  end if;
+  if not exists (select 1 from public.provinces p where p.id = p_province_id) then
+    perform private.raise_error('invalid_place', 'Geçerli bir il seçmelisiniz.');
+  end if;
+  if p_district_id is not null and not exists (
+    select 1 from public.districts d where d.id = p_district_id and d.province_id = p_province_id
+  ) then
+    perform private.raise_error('invalid_place', 'Seçilen ilçe bu ile ait değil.');
+  end if;
+end
+$$;
+
+-- ════════════════════════════════════════════════════════════════════════════
+--  RPC — hesap
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function private.account_json(p_user_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+  select jsonb_build_object(
+    'profile', private.profile_card_json(p.id) || jsonb_build_object(
+      'bio', p.bio,
+      'place', private.place_json(p.province_id, p.district_id),
+      'lat', p.lat, 'lng', p.lng,
+      'is_suspended', p.is_suspended,
+      'organization_id', p.organization_id),
+    'account', jsonb_build_object(
+      'full_name', pp.full_name, 'phone', pp.phone, 'email', pp.email,
+      'kvkk_consent_at', pp.kvkk_consent_at, 'kvkk_consent_version', pp.kvkk_consent_version,
+      'marketing_consent', pp.marketing_consent,
+      'show_phone_on_listings', pp.show_phone_on_listings,
+      'notify_messages', pp.notify_messages, 'notify_offers', pp.notify_offers,
+      'notify_listing_updates', pp.notify_listing_updates, 'notify_price_drops', pp.notify_price_drops,
+      'notify_reminders', pp.notify_reminders, 'notify_appointments', pp.notify_appointments,
+      'notify_campaigns', pp.notify_campaigns),
+    'is_staff', exists (select 1 from private.staff s where s.user_id = p.id),
+    'is_admin', exists (select 1 from private.staff s where s.user_id = p.id and s.role = 'admin'),
+    'organization_role', (select m.role from public.organization_members m
+                          where m.organization_id = p.organization_id and m.user_id = p.id))
+  from public.profiles p
+  join public.profile_private pp on pp.user_id = p.id
+  where p.id = p_user_id
+$$;
+
+create or replace function public.my_account()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+begin
+  return private.account_json(private.require_user());
+end
+$$;
+
+comment on function public.my_account() is
+  'Oturum açmış kullanıcının profili, özel hesap bilgileri, bildirim tercihleri, personel ve kurum rolü.';
+
+-- Kısmi güncelleme: yalnızca gövdede GELEN anahtarlar değişir.
+create or replace function public.update_my_profile(p jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := private.require_active_user();
+  v_province integer;
+  v_district integer;
+begin
+  if p is null or jsonb_typeof(p) <> 'object' then
+    perform private.raise_error('invalid_payload', 'Profil bilgisi okunamadı.');
+  end if;
+  perform private.enforce_rate_limit('profile_update', 'profile_update_hourly_limit', 30, interval '1 hour');
+
+  if p ? 'province_id' then
+    v_province := private.arg_int(p, 'province_id', 'İl', 1, 81);
+    v_district := private.arg_int(p, 'district_id', 'İlçe', 1, 9999999);
+    perform private.check_place(v_province, v_district);
+  end if;
+
+  update public.profiles pr set
+    display_name = case when p ? 'display_name'
+      then private.arg_text(p, 'display_name', 'Görünen ad', 60, true, 2) else pr.display_name end,
+    role = case when p ? 'role'
+      then private.arg_enum(p, 'role', 'Rol', 'public.user_role', true)::public.user_role else pr.role end,
+    bio = case when p ? 'bio' then private.arg_text(p, 'bio', 'Hakkında', 1000) else pr.bio end,
+    avatar_path = case when p ? 'avatar_path'
+      then private.check_own_path(p ->> 'avatar_path', v_uid) else pr.avatar_path end,
+    province_id = case when p ? 'province_id' then v_province else pr.province_id end,
+    district_id = case when p ? 'province_id' then v_district else pr.district_id end,
+    lat = case when p ? 'lat' then private.arg_num(p, 'lat', 'Enlem', -90, 90)
+               when p ? 'province_id' then null else pr.lat end,
+    lng = case when p ? 'lng' then private.arg_num(p, 'lng', 'Boylam', -180, 180)
+               when p ? 'province_id' then null else pr.lng end
+  where pr.id = v_uid;
+
+  if p ? 'full_name' then
+    update public.profile_private
+    set full_name = private.arg_text(p, 'full_name', 'Ad soyad', 120, true, 2)
+    where user_id = v_uid;
+  end if;
+  if p ? 'phone' then
+    -- Doğrulanmış numara yalnızca SMS doğrulamasıyla (Supabase Auth) değişir.
+    if (select u.phone is not null from auth.users u where u.id = v_uid) then
+      perform private.raise_error('phone_locked', 'Doğrulanmış telefon numaran buradan değiştirilemez.');
+    end if;
+    if nullif(btrim(p ->> 'phone'), '') is not null and private.normalize_phone(p ->> 'phone') is null then
+      perform private.raise_error('invalid_phone', 'Geçerli bir telefon numarası gir (ör. 0532 111 22 33).');
+    end if;
+    update public.profile_private set phone = private.normalize_phone(nullif(btrim(p ->> 'phone'), '')) where user_id = v_uid;
+  end if;
+  return private.account_json(v_uid);
+end
+$$;
+
+comment on function public.update_my_profile(jsonb) is
+  'Profili kısmi günceller: display_name, full_name, phone (SMS ile doğrulanmamışsa), role, bio, avatar_path, province_id + district_id, lat, lng. my_account() belgesini döndürür.';
+
+create or replace function public.update_my_settings(p jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := private.require_user();
+begin
+  if p is null or jsonb_typeof(p) <> 'object' then
+    perform private.raise_error('invalid_payload', 'Ayar bilgisi okunamadı.');
+  end if;
+  update public.profile_private pp set
+    show_phone_on_listings = private.arg_bool(p, 'show_phone_on_listings', pp.show_phone_on_listings),
+    marketing_consent_at = case
+      when private.arg_bool(p, 'marketing_consent', pp.marketing_consent) = pp.marketing_consent then pp.marketing_consent_at
+      when private.arg_bool(p, 'marketing_consent', pp.marketing_consent) then now() end,
+    marketing_consent = private.arg_bool(p, 'marketing_consent', pp.marketing_consent),
+    notify_messages = private.arg_bool(p, 'notify_messages', pp.notify_messages),
+    notify_offers = private.arg_bool(p, 'notify_offers', pp.notify_offers),
+    notify_listing_updates = private.arg_bool(p, 'notify_listing_updates', pp.notify_listing_updates),
+    notify_price_drops = private.arg_bool(p, 'notify_price_drops', pp.notify_price_drops),
+    notify_reminders = private.arg_bool(p, 'notify_reminders', pp.notify_reminders),
+    notify_appointments = private.arg_bool(p, 'notify_appointments', pp.notify_appointments),
+    notify_campaigns = private.arg_bool(p, 'notify_campaigns', pp.notify_campaigns)
+  where pp.user_id = v_uid;
+  return private.account_json(v_uid);
+end
+$$;
+
+comment on function public.update_my_settings(jsonb) is
+  'Tercihleri kısmi günceller: notify_messages / offers / listing_updates / price_drops / reminders / appointments / campaigns, show_phone_on_listings, marketing_consent.';
+
 -- KVKK aydınlatma metni onayı (ve isteğe bağlı ticari ileti izni).
 create or replace function public.record_kvkk_consent(
   p_version text default '1',
@@ -579,79 +701,142 @@ $$;
 comment on function public.touch_last_seen() is
   'Geçerli kullanıcının last_seen_at değerini günceller (2 dakikadan sık yazmaz).';
 
--- Personel: doğrulama başvurusunu sonuçlandırır ve rozeti işler.
-create or replace function public.review_verification(
-  p_request_id uuid,
-  p_approve boolean,
-  p_reason text default null
-)
-returns public.verification_requests
+-- Herkese açık profil (satıcı sayfası).
+create or replace function public.get_public_profile(p_user_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_result jsonb;
+begin
+  select private.profile_card_json(p.id) || jsonb_build_object(
+           'bio', p.bio, 'place', private.place_json(p.province_id, p.district_id))
+  into v_result
+  from public.profiles p where p.id = p_user_id and p.deleted_at is null;
+  if v_result is null then
+    perform private.raise_error('not_found', 'Üye bulunamadı.', 'PT404');
+  end if;
+  return v_result;
+end
+$$;
+
+comment on function public.get_public_profile(uuid) is 'Herkese açık üye profili (özet + tanıtım + il / ilçe).';
+
+-- ── Engelleme ──────────────────────────────────────────────────────────────
+create or replace function public.block_user(p_user_id uuid, p_blocked boolean default true)
+returns void
 language plpgsql
 security definer
 set search_path = public, extensions, pg_temp
 as $$
 declare
   v_uid uuid := private.require_user();
-  v_req public.verification_requests;
 begin
-  if not private.is_staff() then
-    perform private.raise_error('forbidden', 'Bu işlem yalnızca personel tarafından yapılabilir.', '42501');
+  if p_user_id is null or p_user_id = v_uid then
+    perform private.raise_error('invalid_user', 'Bu üye engellenemez.');
   end if;
-
-  select * into v_req from public.verification_requests where id = p_request_id for update;
-  if not found then
-    perform private.raise_error('not_found', 'Başvuru bulunamadı.', 'P0002');
+  if not p_blocked then
+    delete from public.user_blocks where blocker_id = v_uid and blocked_id = p_user_id;
+    return;
   end if;
-  if v_req.status <> 'pending' then
-    perform private.raise_error('already_reviewed', 'Bu başvuru daha önce sonuçlandırılmış.');
+  if not exists (select 1 from public.profiles p where p.id = p_user_id) then
+    perform private.raise_error('not_found', 'Üye bulunamadı.', 'PT404');
   end if;
-
-  update public.verification_requests
-  set status = case when p_approve then 'approved' else 'rejected' end::public.verification_status,
-      reject_reason = case when p_approve then null else left(p_reason, 500) end,
-      reviewed_by = v_uid,
-      reviewed_at = now()
-  where id = p_request_id
-  returning * into v_req;
-
-  if p_approve then
-    update public.profiles
-    set identity_verified = identity_verified or v_req.type = 'identity',
-        cks_verified = cks_verified or v_req.type = 'cks',
-        professional_verified = professional_verified
-          or v_req.type in ('vet_diploma', 'company', 'vehicle_permit')
-    where id = v_req.user_id;
-
-    if v_req.type = 'company' then
-      update public.organizations set verified = true
-      where owner_id = v_req.user_id and deleted_at is null;
-    end if;
-  end if;
-
-  return v_req;
+  perform private.enforce_rate_limit('block_user', 'block_daily_limit', 100, interval '1 day');
+  insert into public.user_blocks (blocker_id, blocked_id) values (v_uid, p_user_id)
+  on conflict do nothing;
 end
 $$;
 
-comment on function public.review_verification(uuid, boolean, text) is
-  'PERSONEL: doğrulama başvurusunu onaylar / reddeder; onayda ilgili profil rozetini (ve şirket ise kurumun verified alanını) işler.';
-
--- Geçerli kullanıcının rozet durumu (her doğrulama türü için tek satır).
-create or replace function public.my_verifications()
-returns table (type public.verification_type, status public.verification_status, reject_reason text, updated_at timestamptz)
+create or replace function public.my_blocked_users()
+returns jsonb
 language sql
 stable
 security definer
 set search_path = public, extensions, pg_temp
 as $$
-  select t.type,
-         case
-           when t.type = 'phone' then
-             case when p.phone_verified then 'approved' else 'none' end::public.verification_status
-           else coalesce(r.status, 'none'::public.verification_status)
-         end,
-         r.reject_reason,
-         r.updated_at
-  from unnest(enum_range(null::public.verification_type)) as t(type)
+  select coalesce(jsonb_agg(private.profile_card_json(b.blocked_id) order by b.created_at desc), '[]'::jsonb)
+  from (select * from public.user_blocks x where x.blocker_id = (select auth.uid())
+        order by x.created_at desc limit 200) b
+$$;
+
+comment on function public.block_user(uuid, boolean) is 'Üyeyi engeller (p_blocked = false ise engeli kaldırır).';
+comment on function public.my_blocked_users() is 'Engellediğim üyeler.';
+
+-- ════════════════════════════════════════════════════════════════════════════
+--  RPC — doğrulama
+-- ════════════════════════════════════════════════════════════════════════════
+create or replace function private.verification_json(v public.verification_requests)
+returns jsonb
+language sql
+stable
+as $$
+  select jsonb_build_object(
+    'id', v.id, 'type', v.type, 'status', v.status, 'document_path', v.document_path,
+    'note', v.note, 'reject_reason', v.reject_reason,
+    'created_at', v.created_at, 'reviewed_at', v.reviewed_at)
+$$;
+
+create or replace function public.submit_verification(p jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := private.require_active_user();
+  v_type public.verification_type := private.arg_enum(p, 'type', 'Doğrulama türü', 'public.verification_type', true);
+  v_path text := private.check_own_path(p ->> 'document_path', v_uid);
+  v_row public.verification_requests;
+begin
+  if v_type = 'phone' then
+    perform private.raise_error('invalid_type', 'Telefon, SMS koduyla doğrulanır; belge gerekmez.');
+  end if;
+  if v_path is null then
+    perform private.raise_error('missing_field', 'Belge yüklemelisiniz.');
+  end if;
+  perform private.enforce_rate_limit('verification', 'verification_daily_limit', 10, interval '1 day');
+
+  if exists (select 1 from public.verification_requests r
+             where r.user_id = v_uid and r.type = v_type and r.status = 'pending') then
+    perform private.raise_error('already_pending', 'Bu belge için başvurunuz zaten inceleniyor.');
+  end if;
+  if exists (select 1 from public.verification_requests r
+             where r.user_id = v_uid and r.type = v_type and r.status = 'approved') then
+    perform private.raise_error('already_approved', 'Bu doğrulama zaten onaylanmış.');
+  end if;
+
+  insert into public.verification_requests (user_id, type, document_path, note)
+  values (v_uid, v_type, v_path, private.arg_text(p, 'note', 'Not', 1000))
+  returning * into v_row;
+  return private.verification_json(v_row);
+exception when unique_violation then
+  perform private.raise_error('already_pending', 'Bu belge için başvurunuz zaten inceleniyor.');
+end
+$$;
+
+comment on function public.submit_verification(jsonb) is
+  'Rozet başvurusu: {type, document_path (verification-docs kovasında kendi klasörü), note}. Hatalar: already_pending, already_approved, invalid_file_path.';
+
+-- Geçerli kullanıcının rozet durumu (her doğrulama türü için tek satır).
+create or replace function public.my_verifications()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'type', t.type,
+      'status', case
+        when t.type = 'phone' then case when p.phone_verified then 'approved' else 'none' end
+        else coalesce(r.status::text, 'none') end,
+      'reject_reason', r.reject_reason,
+      'updated_at', r.updated_at) order by t.ord), '[]'::jsonb)
+  from unnest(enum_range(null::public.verification_type)) with ordinality as t(type, ord)
   join public.profiles p on p.id = (select auth.uid())
   left join lateral (
     select v.status, v.reject_reason, v.updated_at
@@ -663,17 +848,208 @@ as $$
 $$;
 
 comment on function public.my_verifications() is
-  'Geçerli kullanıcı için her doğrulama türünün durumu (none / pending / approved / rejected).';
+  'Her doğrulama türünün durumu: [{type, status (none / pending / approved / rejected), reject_reason, updated_at}].';
+
+-- Personel: bekleyen başvurular (eskiden yeniye).
+create or replace function public.list_verification_requests(
+  p_status public.verification_status default 'pending',
+  p_page integer default 1,
+  p_page_size integer default 20
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_size integer := least(greatest(coalesce(p_page_size, 20), 1), 50);
+  v_page integer := least(greatest(coalesce(p_page, 1), 1), 2400 / v_size);
+  v_total integer;
+  v_items jsonb;
+begin
+  perform private.require_staff();
+  select count(*) into v_total from (
+    select 1 from public.verification_requests r where r.status = p_status limit 10001) t;
+  select coalesce(jsonb_agg(private.verification_json(r)
+           || jsonb_build_object('user', private.profile_card_json(r.user_id),
+                'full_name', (select pp.full_name from public.profile_private pp where pp.user_id = r.user_id))
+           order by r.created_at), '[]'::jsonb)
+  into v_items
+  from (select * from public.verification_requests x where x.status = p_status
+        order by x.created_at limit v_size offset (v_page - 1) * v_size) r;
+  return jsonb_build_object('items', v_items, 'total', least(v_total, 10000),
+    'total_capped', v_total > 10000, 'page', v_page, 'page_size', v_size);
+end
+$$;
+
+comment on function public.list_verification_requests(public.verification_status, integer, integer) is
+  'PERSONEL: doğrulama başvuruları (başvuranın özeti ve yasal adıyla).';
+
+-- Personel: başvuruyu sonuçlandırır ve rozeti işler.
+create or replace function public.review_verification(
+  p_request_id uuid,
+  p_approve boolean,
+  p_reason text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := private.require_staff();
+  v_req public.verification_requests;
+  v_label text;
+begin
+  select * into v_req from public.verification_requests where id = p_request_id for update;
+  if not found then
+    perform private.raise_error('not_found', 'Başvuru bulunamadı.', 'PT404');
+  end if;
+  if v_req.status <> 'pending' then
+    perform private.raise_error('already_reviewed', 'Bu başvuru daha önce sonuçlandırılmış.');
+  end if;
+  if not p_approve and nullif(btrim(p_reason), '') is null then
+    perform private.raise_error('missing_field', 'Ret gerekçesi zorunludur.');
+  end if;
+
+  update public.verification_requests
+  set status = case when p_approve then 'approved' else 'rejected' end::public.verification_status,
+      reject_reason = case when p_approve then null else left(btrim(p_reason), 500) end,
+      reviewed_by = v_uid,
+      reviewed_at = now()
+  where id = p_request_id
+  returning * into v_req;
+
+  if p_approve then
+    update public.profiles
+    set identity_verified = identity_verified or v_req.type = 'identity',
+        cks_verified = cks_verified or v_req.type = 'cks',
+        vet_verified = vet_verified or v_req.type = 'vet_diploma',
+        professional_verified = professional_verified
+          or v_req.type in ('vet_diploma', 'company', 'vehicle_permit')
+    where id = v_req.user_id;
+
+    if v_req.type = 'company' then
+      update public.organizations set verified = true
+      where owner_id = v_req.user_id and deleted_at is null;
+    elsif v_req.type = 'vet_diploma' then
+      update public.listing_vet lv set license_verified = true
+      from public.listings l where l.id = lv.listing_id and l.owner_id = v_req.user_id;
+    end if;
+  end if;
+
+  v_label := case v_req.type
+    when 'identity' then 'Kimlik' when 'cks' then 'ÇKS' when 'vet_diploma' then 'Veteriner diploması'
+    when 'company' then 'İşletme belgesi' when 'vehicle_permit' then 'Taşıma yetki belgesi' else 'Telefon' end;
+  perform private.notify(v_req.user_id, 'system',
+    case when p_approve then 'verification.approved' else 'verification.rejected' end,
+    case when p_approve then v_label || ' doğrulaman onaylandı' else v_label || ' doğrulaman reddedildi' end,
+    case when p_approve then 'Rozetin profilinde ve ilanlarında görünüyor.' else v_req.reject_reason end,
+    '{"route": "/guven-sistemi"}'::jsonb);
+  perform private.audit(case when p_approve then 'verification_approve' else 'verification_reject' end,
+    'verification_requests', v_req.id::text, jsonb_build_object('type', v_req.type, 'user_id', v_req.user_id));
+  return private.verification_json(v_req);
+end
+$$;
+
+comment on function public.review_verification(uuid, boolean, text) is
+  'PERSONEL: başvuruyu onaylar / reddeder (rette gerekçe zorunlu); onayda profil rozetini, şirket ise kurumun, veteriner ise ilanlarının rozetini işler ve üyeye bildirim gönderir.';
+
+-- ════════════════════════════════════════════════════════════════════════════
+--  Hesap kapatma (KVKK)
+-- ════════════════════════════════════════════════════════════════════════════
+-- Kişisel veri silinir / anonimleştirilir. Karşı tarafı ilgilendiren kayıtlar
+-- (mesaj, teklif, emanet, uyuşmazlık) "Ayrılmış üye" adıyla kalır.
+create or replace function private.close_account(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_table text;
+begin
+  update public.listings set status = 'archived', deleted_at = now()
+  where owner_id = p_user_id and deleted_at is null;
+  delete from public.organization_members where user_id = p_user_id and role <> 'owner';
+  update public.organizations set deleted_at = now() where owner_id = p_user_id and deleted_at is null;
+  delete from public.user_blocks where blocker_id = p_user_id;
+  delete from public.verification_requests where user_id = p_user_id;
+  delete from private.staff where user_id = p_user_id;
+  perform private.purge_user_data(p_user_id); -- diğer modüllerdeki kişisel kayıtlar (18)
+
+  update public.profiles
+  set display_name = 'Ayrılmış üye', avatar_path = null, bio = null,
+      lat = null, lng = null, organization_id = null, last_seen_at = null,
+      phone_verified = false, identity_verified = false, cks_verified = false,
+      professional_verified = false, vet_verified = false, deleted_at = now()
+  where id = p_user_id;
+  update public.profile_private
+  set full_name = null, phone = null, email = null, marketing_consent = false,
+      show_phone_on_listings = false,
+      notify_messages = false, notify_offers = false, notify_listing_updates = false,
+      notify_price_drops = false, notify_reminders = false, notify_appointments = false,
+      notify_campaigns = false
+  where user_id = p_user_id;
+
+  -- Auth kaydı: oturumlar düşer, giriş bilgisi silinir; aynı e-posta / telefonla
+  -- ileride yeni hesap açılabilir.
+  foreach v_table in array array['auth.sessions', 'auth.identities', 'auth.mfa_factors', 'auth.one_time_tokens'] loop
+    if to_regclass(v_table) is not null then
+      execute format('delete from %s where user_id = $1', v_table) using p_user_id;
+    end if;
+  end loop;
+  update auth.users
+  set email = null, phone = null, encrypted_password = null,
+      raw_user_meta_data = '{}'::jsonb, deleted_at = now()
+  where id = p_user_id;
+end
+$$;
+
+create or replace function public.delete_my_account(p_confirm text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_uid uuid := private.require_user();
+begin
+  if private.tr_normalize(coalesce(p_confirm, '')) <> 'hesabimi sil' then
+    perform private.raise_error('invalid_confirm', 'Onaylamak için "Hesabımı sil" yazmalısınız.');
+  end if;
+  if exists (
+    select 1 from public.organizations o
+    join public.organization_members m on m.organization_id = o.id and m.user_id <> v_uid
+    where o.owner_id = v_uid and o.deleted_at is null
+  ) then
+    perform private.raise_error('organization_has_members',
+      'Kurumunuzda başka üyeler var. Önce üyeleri çıkarmalı veya kurumu devretmelisiniz.');
+  end if;
+  perform private.close_account(v_uid);
+end
+$$;
+
+comment on function private.close_account(uuid) is
+  'Hesabı kapatır: ilanları arşivler, kişisel veriyi siler, profili "Ayrılmış üye" yapar, giriş bilgisini kaldırır.';
+comment on function public.delete_my_account(text) is
+  'KVKK: hesabı kalıcı olarak kapatır. p_confirm = "Hesabımı sil". Hatalar: invalid_confirm, organization_has_members.';
 
 revoke execute on function
-  public.record_kvkk_consent(text, boolean),
-  public.touch_last_seen(),
-  public.review_verification(uuid, boolean, text),
-  public.my_verifications()
+  public.my_account(), public.update_my_profile(jsonb), public.update_my_settings(jsonb),
+  public.record_kvkk_consent(text, boolean), public.touch_last_seen(), public.get_public_profile(uuid),
+  public.block_user(uuid, boolean), public.my_blocked_users(),
+  public.submit_verification(jsonb), public.my_verifications(),
+  public.list_verification_requests(public.verification_status, integer, integer),
+  public.review_verification(uuid, boolean, text), public.delete_my_account(text)
 from public, anon;
 grant execute on function
-  public.record_kvkk_consent(text, boolean),
-  public.touch_last_seen(),
-  public.review_verification(uuid, boolean, text),
-  public.my_verifications()
+  public.my_account(), public.update_my_profile(jsonb), public.update_my_settings(jsonb),
+  public.record_kvkk_consent(text, boolean), public.touch_last_seen(), public.get_public_profile(uuid),
+  public.block_user(uuid, boolean), public.my_blocked_users(),
+  public.submit_verification(jsonb), public.my_verifications(),
+  public.list_verification_requests(public.verification_status, integer, integer),
+  public.review_verification(uuid, boolean, text), public.delete_my_account(text)
 to authenticated, service_role;
+grant execute on function public.get_public_profile(uuid) to anon;

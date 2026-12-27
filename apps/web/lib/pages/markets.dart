@@ -1,375 +1,164 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:collection/collection.dart';
+import 'package:core_data/core_data.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../app/app_state.dart';
 import '../app/icons.dart';
-import '../data/data.dart';
-import '../widgets/listing_map.dart';
-import '../widgets/listing_widgets.dart';
+import '../widgets/feedback.dart';
+import '../widgets/form_dialog.dart';
+import '../widgets/listing_results.dart';
+import '../widgets/place_picker.dart';
+import '../widgets/requests.dart';
 import '../widgets/ui.dart';
-import 'auth.dart' show showToast;
 
-/// Türkçe karakterleri sadeleştirir (arama için).
-String foldTr(String s) {
-  const from = 'çğıİöşüâîûÇĞIÖŞÜ';
-  const to = 'cgiiosuaiucgiosu';
-  final b = StringBuffer();
-  for (final ch in s.split('')) {
-    final i = from.indexOf(ch);
-    b.write(i >= 0 ? to[i] : ch.toLowerCase());
-  }
-  return b.toString();
-}
+// ───────────────────────────────────────────────────────────── Hayvan pazarı
+/// Kategori düğmeleri: simge, ad, arama süzgeci.
+const _categories = <(IconData, String, Map<String, Object?>)>[
+  (AppIcons.cow, 'Büyükbaş', {'animal_class': 'large_ruminant'}),
+  (AppIcons.smallRuminant, 'Küçükbaş', {'animal_class': 'small_ruminant'}),
+  (AppIcons.breeding, 'Damızlık', {'purposes': ['breeding']}),
+  (AppIcons.sacrificial, 'Kurbanlık', {'purposes': ['sacrificial']}),
+  (AppIcons.dairy, 'Süt Hayvanı', {'purposes': ['dairy']}),
+  (AppIcons.fattening, 'Besilik', {'purposes': ['fattening']}),
+];
 
-/// Bir harf hatasına kadar hoşgörülü eşleşme ("simantal" → "Simental").
-bool fuzzyHas(String text, String query) {
-  final words = foldTr(text).split(RegExp(r'[^a-z0-9]+'));
-  bool one(String q) => words.any((w) {
-        if (w.startsWith(q) || (q.length > 3 && w.contains(q))) {
-          return true;
-        }
-        if (q.length < 5 || (w.length - q.length).abs() > 1) {
-          return false;
-        }
-        var i = 0, j = 0, miss = 0;
-        while (i < q.length && j < w.length) {
-          if (q[i] == w[j]) {
-            i++;
-            j++;
-            continue;
-          }
-          if (++miss > 1) {
-            return false;
-          }
-          if (q.length > w.length) {
-            i++;
-          } else if (q.length < w.length) {
-            j++;
-          } else {
-            i++;
-            j++;
-          }
-        }
-        return true;
-      });
-  return foldTr(query).split(RegExp(r'\s+')).where((q) => q.isNotEmpty).every(one);
-}
+/// Yalnızca hayvan ilanlarında anlamlı süzgeçler.
+const _animalParams = ['kategori', 'irk', 'cinsiyet', 'yas_min', 'yas_max', 'kilo_min', 'kilo_max', 'asili'];
 
-enum MarketView { grid, list, map }
+/// Üst bardaki genel arama: kelime yazılmış, hayvan süzgeci seçilmemiş.
+bool _everywhere(Map<String, String> p) => (p['q'] ?? '').isNotEmpty && p['tur'] != ListingKind.animal.dbValue && !_animalParams.any(p.containsKey);
 
-/// Sonuç başlığı: sayı, sıralama ve görünüm anahtarı.
-class ResultBar extends StatelessWidget {
-  const ResultBar({super.key, required this.count, required this.sort, required this.onSort, required this.view, required this.onView, this.onFilter});
+Set<String> _breedsOf(Map<String, String> p) => {...?p['irk']?.split(',')};
 
-  final int count;
-  final int sort;
-  final ValueChanged<int> onSort;
-  final MarketView view;
-  final ValueChanged<MarketView> onView;
-  final VoidCallback? onFilter;
-
-  static const sorts = <String>['Önerilen', 'En yeni', 'Fiyat (artan)', 'Fiyat (azalan)'];
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    final tt = context.tt;
-    Widget viewBtn(MarketView v, IconData icon, String tip) => IconButton(
-          tooltip: tip,
-          isSelected: view == v,
-          onPressed: () => onView(v),
-          style: IconButton.styleFrom(backgroundColor: view == v ? c.brandSoft : Colors.transparent, foregroundColor: view == v ? c.brandText : c.textMuted),
-          icon: Icon(icon, size: 20),
-        );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        runSpacing: 10,
-        spacing: 12,
-        children: [
-          Text.rich(TextSpan(children: [TextSpan(text: '$count', style: tt.title.copyWith(color: c.brandText)), TextSpan(text: ' ilan bulundu', style: tt.body.copyWith(color: c.textSecondary))])),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (onFilter != null) ...[OutlinedButton.icon(onPressed: onFilter, icon: const Icon(AppIcons.filter, size: 17), label: const Text('Filtrele')), const SizedBox(width: 8)],
-              PopupMenuButton<int>(
-                tooltip: 'Sırala',
-                offset: const Offset(0, 44),
-                onSelected: onSort,
-                itemBuilder: (context) => [for (var i = 0; i < sorts.length; i++) PopupMenuItem<int>(value: i, child: Text(sorts[i], style: tt.body.copyWith(color: i == sort ? c.brandText : c.text)))],
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-                  decoration: BoxDecoration(color: c.surface, borderRadius: ThRadius.brSm, border: Border.all(color: c.border)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [Text(sorts[sort], style: tt.label.copyWith(fontSize: 13.5)), const SizedBox(width: 6), Icon(AppIcons.down, size: 13, color: c.textMuted)]),
-                ),
-              ),
-              const SizedBox(width: 8),
-              viewBtn(MarketView.grid, AppIcons.grid, 'Izgara görünümü'),
-              viewBtn(MarketView.list, AppIcons.rows, 'Liste görünümü'),
-              viewBtn(MarketView.map, AppIcons.map, 'Harita görünümü'),
-            ],
-          ),
-        ],
-      ),
+ListingQuery _animalQuery(WidgetRef ref, Map<String, String> p) => ListingQuery(
+      text: p['q'],
+      kinds: _everywhere(p) ? const [] : const [ListingKind.animal],
+      filters: {
+        ...commonFilters(ref, p),
+        ...?_categories.firstWhereOrNull((c) => c.$2 == p['kategori'])?.$3,
+        if (p.containsKey('irk')) 'breeds': _breedsOf(p).toList(),
+        'gender': ?switch (p['cinsiyet']) { 'disi' => 'female', 'erkek' => 'male', _ => null },
+        'min_age_months': ?numberParam(p, 'yas_min'),
+        'max_age_months': ?numberParam(p, 'yas_max'),
+        'min_weight_kg': ?numberParam(p, 'kilo_min'),
+        'max_weight_kg': ?numberParam(p, 'kilo_max'),
+        if (p['asili'] == '1') 'vaccinated': true,
+      },
     );
-  }
-}
-
-List<Listing> sortListings(List<Listing> items, int sort) {
-  final out = [...items];
-  switch (sort) {
-    case 1:
-      out.sort((a, b) => a.days.compareTo(b.days));
-    case 2:
-      out.sort((a, b) => (a.price ?? 0).compareTo(b.price ?? 0));
-    case 3:
-      out.sort((a, b) => (b.price ?? 0).compareTo(a.price ?? 0));
-    default:
-      out.sort((a, b) => (b.featured ? 1 : 0).compareTo(a.featured ? 1 : 0));
-  }
-  return out;
-}
-
-/// Seçilen görünüme göre sonuçlar.
-class ResultsView extends StatelessWidget {
-  const ResultsView({super.key, required this.items, required this.view});
-
-  final List<Listing> items;
-  final MarketView view;
-
-  @override
-  Widget build(BuildContext context) {
-    if (items.isEmpty) {
-      return const EmptyState(title: 'Sonuç bulunamadı', text: 'Filtreleri gevşetmeyi veya farklı bir kelime denemeyi dene.', icon: AppIcons.search);
-    }
-    return switch (view) {
-      MarketView.grid => ResponsiveGrid(minItemWidth: 236, maxColumns: 4, children: [for (final l in items) ListingCard(l)]),
-      MarketView.list => ResponsiveGrid(minItemWidth: 420, maxColumns: 2, children: [for (final l in items) ListingRowCard(l)]),
-      MarketView.map => ListingMap(items, height: 600),
-    };
-  }
-}
-
-class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.title, required this.text, required this.icon, this.action});
-
-  final String title;
-  final String text;
-  final IconData icon;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.c;
-    return Panel(
-      padding: const EdgeInsets.symmetric(vertical: 56, horizontal: 24),
-      child: Column(
-        children: [
-          Container(width: 76, height: 76, decoration: BoxDecoration(color: c.brandSoft, shape: BoxShape.circle), child: Icon(icon, size: 34, color: c.brandText)),
-          const SizedBox(height: 18),
-          Text(title, textAlign: TextAlign.center, style: context.tt.h3),
-          const SizedBox(height: 6),
-          Text(text, textAlign: TextAlign.center, style: context.tt.body.copyWith(color: c.textSecondary)),
-          if (action != null) ...[const SizedBox(height: 18), action!],
-        ],
-      ),
-    );
-  }
-}
-
-/// Filtre paneli grubu.
-class FilterGroup extends StatelessWidget {
-  const FilterGroup({super.key, required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [Text(title, style: context.tt.label.copyWith(color: context.c.textStrong)), const SizedBox(height: 9), child],
-      ),
-    );
-  }
-}
 
 /// Hayvan alım-satım pazaryeri.
-class AnimalMarketPage extends StatefulWidget {
-  const AnimalMarketPage({super.key, this.query, this.category});
+class AnimalMarketPage extends ConsumerStatefulWidget {
+  const AnimalMarketPage({super.key, required this.params});
 
-  final String? query;
-  final String? category;
+  final Map<String, String> params;
 
   @override
-  State<AnimalMarketPage> createState() => _AnimalMarketPageState();
+  ConsumerState<AnimalMarketPage> createState() => _AnimalMarketPageState();
 }
 
-class _AnimalMarketPageState extends State<AnimalMarketPage> {
-  static const _cats = <(IconData, String)>[
-    (AppIcons.cow, 'Büyükbaş'),
-    (AppIcons.smallRuminant, 'Küçükbaş'),
-    (AppIcons.breeding, 'Damızlık'),
-    (AppIcons.sacrificial, 'Kurbanlık'),
-    (AppIcons.dairy, 'Süt Hayvanı'),
-    (AppIcons.fattening, 'Besilik'),
-  ];
-  static const _breeds = <String>['Simental', 'Holstein', 'Montofon', 'Angus', 'Akkaraman', 'Merinos', 'Saanen'];
+class _AnimalMarketPageState extends ConsumerState<AnimalMarketPage> {
+  late final _q = TextEditingController(text: widget.params['q']);
+  Timer? _typing;
 
-  late final TextEditingController _q = TextEditingController(text: widget.query ?? '');
-  late String? _cat = widget.category;
-  final Set<String> _breed = <String>{};
-  int _gender = 0;
-  RangeValues _price = const RangeValues(0, 200000);
-  bool _verified = false;
-  bool _vaccinated = false;
-  int _sort = 0;
-  MarketView _view = MarketView.grid;
+  /// Adrese bu alandan yazılan son metin. Adres başka yerden değişmedikçe
+  /// alana dokunulmaz; yoksa yazarken harf kaybolur.
+  late String _sent = widget.params['q'] ?? '';
+
+  @override
+  void didUpdateWidget(AnimalMarketPage old) {
+    super.didUpdateWidget(old);
+    final q = widget.params['q'] ?? '';
+    if (q == _sent) return;
+    _typing?.cancel();
+    _q.text = _sent = q;
+  }
 
   @override
   void dispose() {
+    _typing?.cancel();
     _q.dispose();
     super.dispose();
   }
 
-  List<Listing> get _results {
-    final q = _q.text.trim();
-    // Global aramada kelime yazıldıysa bütün pazarlar taranır.
-    final base = widget.query != null && q.isNotEmpty ? allListings : listingsOf([ListingKind.animal]);
-    return sortListings(
-      base.where((l) {
-        final irk = l.attrs['Irk'] ?? '';
-        if (_cat != null && !l.tags.contains(_cat)) {
-          return false;
-        }
-        if (_breed.isNotEmpty && !_breed.any(irk.contains)) {
-          return false;
-        }
-        if (_gender != 0 && l.attrs['Cinsiyet'] != (_gender == 1 ? 'Dişi' : 'Erkek')) {
-          return false;
-        }
-        if (l.kind == ListingKind.animal && ((l.price ?? 0) < _price.start || (l.price ?? 0) > _price.end)) {
-          return false;
-        }
-        if (_verified && !l.verified) {
-          return false;
-        }
-        if (_vaccinated && l.attrs['Aşı Durumu'] != 'Tam') {
-          return false;
-        }
-        return q.isEmpty || fuzzyHas('${l.title} $irk ${l.city} ${l.district} ${l.tags.join(' ')}', q);
-      }).toList(),
-      _sort,
-    );
-  }
-
-  void _reset() => setState(() {
-        _cat = null;
-        _breed.clear();
-        _gender = 0;
-        _price = const RangeValues(0, 200000);
-        _verified = false;
-        _vaccinated = false;
-        _q.clear();
-      });
-
-  Widget _filters(BuildContext context, void Function(void Function()) update) {
-    final c = context.c;
-    final tt = context.tt;
-    int breedCount(String b) => listingsOf([ListingKind.animal]).where((l) => (l.attrs['Irk'] ?? '').contains(b)).length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FilterGroup(
-          title: 'Irk',
-          child: Column(
-            children: [
-              for (final b in _breeds)
-                CheckboxListTile(
-                  dense: true,
-                  visualDensity: VisualDensity.compact,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: _breed.contains(b),
-                  onChanged: (v) => update(() => (v ?? false) ? _breed.add(b) : _breed.remove(b)),
-                  title: Text(b, style: tt.body),
-                  secondary: Text('${breedCount(b)}', style: tt.caption.copyWith(color: c.textMuted)),
-                ),
-            ],
-          ),
-        ),
-        FilterGroup(title: 'Cinsiyet', child: PillTabs(labels: const ['Tümü', 'Dişi', 'Erkek'], index: _gender, expand: true, onChanged: (i) => update(() => _gender = i))),
-        FilterGroup(
-          title: 'Fiyat aralığı',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              RangeSlider(values: _price, max: 200000, divisions: 40, onChanged: (v) => update(() => _price = v)),
-              Text('${fmtTl(_price.start)} – ${fmtTl(_price.end)}', textAlign: TextAlign.center, style: tt.labelSm.copyWith(color: c.textSecondary)),
-            ],
-          ),
-        ),
-        FilterGroup(
-          title: 'Güven',
-          child: Column(
-            children: [
-              SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, value: _verified, onChanged: (v) => update(() => _verified = v), title: Text('Onaylı satıcı', style: tt.body)),
-              SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, value: _vaccinated, onChanged: (v) => update(() => _vaccinated = v), title: Text('Aşıları tam', style: tt.body)),
-            ],
-          ),
-        ),
-        OutlinedButton(onPressed: () => update(_reset), child: const Text('Filtreleri Temizle')),
-      ],
-    );
+  void _search(String text, {Duration wait = const Duration(milliseconds: 350)}) {
+    _typing?.cancel();
+    _typing = Timer(wait, () {
+      _sent = text.trim();
+      setMarketParams(context, {'q': _sent, if (!_everywhere(widget.params)) 'tur': _sent.isEmpty ? null : ListingKind.animal.dbValue});
+    });
   }
 
   Future<void> _openFilters() => showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         backgroundColor: context.c.surface,
-        builder: (context) => StatefulBuilder(
-          builder: (context, setSheet) => ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('Filtreler', style: context.tt.h3),
-                  const SizedBox(height: 18),
-                  _filters(context, (fn) {
-                    setState(fn);
-                    setSheet(() {});
-                  }),
-                  const SizedBox(height: 10),
-                  FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text('${_results.length} İlanı Göster')),
-                ],
-              ),
-            ),
-          ),
-        ),
+        builder: (context) {
+          final router = GoRouter.of(context);
+          return ListenableBuilder(
+            listenable: router.routerDelegate,
+            builder: (context, _) {
+              final params = router.state.uri.queryParameters;
+              return ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('Filtreler', style: context.tt.h3),
+                      const SizedBox(height: 18),
+                      _AnimalFilters(params),
+                      const SizedBox(height: 10),
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final page = ref.watch(listingSearchProvider(marketQuery(ref, _animalQuery(ref, params), params))).value;
+                          return FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(page == null ? 'İlanları Göster' : '${page.totalLabel} İlanı Göster'));
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
       );
 
   @override
   Widget build(BuildContext context) {
-    final results = _results;
+    final params = widget.params;
+    final category = params['kategori'];
+    final compared = ref.watch(compareProvider).length;
+    final named = [?params['q'], ?category, ?placeParam(ref, params)?.shortLabel];
     final desktop = context.isDesktop;
     final list = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ResultBar(
-          count: results.length,
-          sort: _sort,
-          onSort: (i) => setState(() => _sort = i),
-          view: _view,
-          onView: (v) => setState(() => _view = v),
+        if (_everywhere(params)) ...[
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconLabel(AppIcons.globe, 'Bütün pazarlarda aranıyor.', color: context.c.textMuted),
+              TextButton(onPressed: () => setMarketParams(context, {'tur': ListingKind.animal.dbValue}), child: const Text('Yalnızca hayvanlar')),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+        ListingResults(
+          query: _animalQuery(ref, params),
+          params: params,
           onFilter: desktop ? null : _openFilters,
+          saveName: '${named.isEmpty ? 'Hayvan' : named.join(' ')} ilanları',
         ),
-        ResultsView(items: results, view: _view),
       ],
     );
     return PageBody(
@@ -379,13 +168,14 @@ class _AnimalMarketPageState extends State<AnimalMarketPage> {
           subtitle: 'Türkiye genelindeki canlı hayvan ilanları',
           icon: AppIcons.cow,
           actions: [
-            OutlinedButton.icon(onPressed: () => context.go('/karsilastir'), icon: const Icon(AppIcons.swap, size: 18), label: const Text('Karşılaştır')),
-            FilledButton.icon(onPressed: () => context.go('/ilan-ver'), icon: const Icon(AppIcons.add, size: 17), label: const Text('İlan Ver')),
+            OutlinedButton.icon(onPressed: () => context.go('/karsilastir'), icon: const Icon(AppIcons.swap, size: 18), label: Text(compared == 0 ? 'Karşılaştır' : 'Karşılaştır ($compared)')),
+            const CreateListingButton(ListingKind.animal),
           ],
         ),
         TextField(
           controller: _q,
-          onChanged: (_) => setState(() {}),
+          onChanged: _search,
+          onSubmitted: (text) => _search(text, wait: Duration.zero),
           decoration: InputDecoration(hintText: 'Irk, tür veya şehir ara (ör. simental erzurum)', prefixIcon: Icon(AppIcons.search, size: 20, color: context.c.textMuted)),
         ),
         const SizedBox(height: 14),
@@ -393,10 +183,10 @@ class _AnimalMarketPageState extends State<AnimalMarketPage> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              ChoicePill(label: 'Tümü', selected: _cat == null, onTap: () => setState(() => _cat = null)),
-              for (final (icon, label) in _cats) ...[
+              ChoicePill(label: 'Tümü', selected: category == null, onTap: () => setMarketParams(context, {'kategori': null})),
+              for (final (icon, label, _) in _categories) ...[
                 const SizedBox(width: 8),
-                ChoicePill(label: label, icon: icon, selected: _cat == label, onTap: () => setState(() => _cat = _cat == label ? null : label)),
+                ChoicePill(label: label, icon: icon, selected: category == label, onTap: () => setMarketParams(context, {'kategori': category == label ? null : label, 'irk': null})),
               ],
             ],
           ),
@@ -406,7 +196,7 @@ class _AnimalMarketPageState extends State<AnimalMarketPage> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(width: 272, child: Panel(title: 'Filtreler', icon: AppIcons.filter, child: _filters(context, setState))),
+              SizedBox(width: MediaQuery.textScalerOf(context).scale(272), child: Panel(title: 'Filtreler', icon: AppIcons.filter, child: _AnimalFilters(params))),
               const SizedBox(width: 22),
               Expanded(child: list),
             ],
@@ -418,287 +208,398 @@ class _AnimalMarketPageState extends State<AnimalMarketPage> {
   }
 }
 
-/// Tarım makinesi pazarı ve kiralama.
-class MachineryMarketPage extends StatefulWidget {
-  const MachineryMarketPage({super.key, this.rentalOnly = false});
+/// Hayvan süzgeçleri: masaüstünde sol panelde, telefonda alttan açılan sayfada.
+class _AnimalFilters extends ConsumerStatefulWidget {
+  const _AnimalFilters(this.params);
 
-  final bool rentalOnly;
+  final Map<String, String> params;
 
   @override
-  State<MachineryMarketPage> createState() => _MachineryMarketPageState();
+  ConsumerState<_AnimalFilters> createState() => _AnimalFiltersState();
 }
 
-class _MachineryMarketPageState extends State<MachineryMarketPage> {
-  late int _tab = widget.rentalOnly ? 1 : 0;
-  String? _type;
-  int _sort = 0;
-  MarketView _view = MarketView.grid;
-  final Set<int> _days = <int>{8, 9, 10};
+class _AnimalFiltersState extends ConsumerState<_AnimalFilters> {
+  static final _prices = [for (var i = 0; i <= 100; i++) i * 5000];
+  static const _ages = [0, 1, 2, 3, 6, 9, 12, 18, 24, 36, 48, 60, 72, 96, 120];
 
-  @override
-  Widget build(BuildContext context) {
-    final kinds = switch (_tab) {
-      0 => [ListingKind.machinery],
-      1 => [ListingKind.rental],
-      _ => [ListingKind.machinery, ListingKind.rental],
-    };
-    final items = sortListings(listingsOf(kinds).where((l) => _type == null || l.tags.contains(_type)).toList(), _sort);
-    return PageBody(
+  /// 100 kiloya kadar onar, sonrası ellişer kilo.
+  static final _weights = [for (var i = 0; i < 10; i++) i * 10, for (var i = 2; i <= 20; i++) i * 50];
+
+  bool _allBreeds = false;
+
+  Widget _breedList(BuildContext context, List<Breed> all) {
+    final counts = ref.watch(listingFacetsProvider(ListingKind.animal)).value?['breed'] ?? const <String, int>{};
+    final picked = _breedsOf(widget.params);
+    final species = switch (widget.params['kategori']) { 'Büyükbaş' => const ['cattle', 'buffalo'], 'Küçükbaş' => const ['sheep', 'goat'], _ => null };
+    final breeds = [
+      for (final b in all)
+        if (species == null || species.contains(b.species)) b,
+    ];
+    mergeSort(breeds, compare: (a, b) => (counts[b.slug] ?? 0).compareTo(counts[a.slug] ?? 0));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        PageHeader(
-          title: widget.rentalOnly ? 'Kiralama Hizmetleri' : 'Tarım Makinesi Pazarı',
-          subtitle: widget.rentalOnly ? 'Günlük, haftalık, sezonluk ve operatörlü kiralık makineler' : 'Traktör, biçerdöver, römork ve ekipman',
-          icon: widget.rentalOnly ? AppIcons.rental : AppIcons.tractor,
-          actions: [FilledButton.icon(onPressed: () => context.go('/ilan-ver'), icon: const Icon(AppIcons.add, size: 17), label: const Text('İlan Ver'))],
-        ),
-        Wrap(
-          spacing: 14,
-          runSpacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            PillTabs(labels: const ['Satılık', 'Kiralık', 'Tüm İlanlar'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
-            for (final t in ['Traktör', 'Biçerdöver', 'Römork', 'Balya Makinesi', 'Ekipman']) ChoicePill(label: t, selected: _type == t, onTap: () => setState(() => _type = _type == t ? null : t)),
-          ],
-        ),
-        const SizedBox(height: 22),
-        ResultBar(count: items.length, sort: _sort, onSort: (i) => setState(() => _sort = i), view: _view, onView: (v) => setState(() => _view = v)),
-        ResultsView(items: items, view: _view),
-        if (_tab != 0) ...[
-          const SizedBox(height: 34),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final cal = Panel(
-                title: 'Müsaitlik takvimi',
-                icon: AppIcons.calendar,
-                child: MonthGrid(
-                  year: 2027,
-                  month: 1,
-                  selected: _days,
-                  busy: const {3, 4, 5, 14, 15, 22, 23, 24, 25},
-                  onTap: (d) => setState(() => _days.contains(d) ? _days.remove(d) : _days.add(d)),
-                ),
-              );
-              final c = context.c;
-              final tt = context.tt;
-              final total = _days.length * 5000;
-              final offer = Panel(
-                title: 'Anlık kira teklifi',
-                icon: AppIcons.handCoins,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('Operatörlü Kiralık Traktör', style: tt.title),
-                    const SizedBox(height: 4),
-                    Text('Oltu Tarım Kooperatifi  •  Günlük 5.000 TL', style: tt.bodySm.copyWith(color: c.textSecondary)),
-                    const SizedBox(height: 18),
-                    _line(context, 'Seçilen gün', '${_days.length}'),
-                    _line(context, 'Operatör', 'Dahil'),
-                    _line(context, 'Depozito', 'Yok'),
-                    const Divider(height: 26),
-                    Row(children: [Expanded(child: Text('Toplam', style: tt.title)), Text(fmtTl(total), style: tt.priceLg.copyWith(color: c.brandText, fontSize: 26))]),
-                    const SizedBox(height: 18),
-                    FilledButton(onPressed: _days.isEmpty ? null : () => showToast(context, 'Kira talebin hazırlandı: ${_days.length} gün, ${fmtTl(total)}'), child: const Text('Teklif İste')),
-                  ],
-                ),
-              );
-              return constraints.maxWidth > 820
-                  ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: cal), const SizedBox(width: 18), Expanded(flex: 2, child: offer)])
-                  : Column(children: [cal, const SizedBox(height: 16), offer]);
-            },
-          ),
-        ],
+        for (final (i, b) in breeds.indexed)
+          if (_allBreeds || i < 7 || picked.contains(b.slug))
+            CheckboxListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: picked.contains(b.slug),
+              onChanged: (on) => setMarketParams(context, {'irk': (on! ? {...picked, b.slug} : picked.difference({b.slug})).join(',')}),
+              title: Text(b.name, style: context.tt.body),
+              secondary: Text(Fmt.count(counts[b.slug] ?? 0), style: context.tt.caption.copyWith(color: context.c.textMuted)),
+            ),
+        if (breeds.length > 7) TextButton(onPressed: () => setState(() => _allBreeds = !_allBreeds), child: Text(_allBreeds ? 'Daha az göster' : 'Tümünü göster')),
       ],
     );
   }
 
-  Widget _line(BuildContext context, String a, String b) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(children: [Expanded(child: Text(a, style: context.tt.body.copyWith(color: context.c.textSecondary))), Text(b, style: context.tt.label)]),
-      );
-}
-
-/// Ay ızgarası (pazartesi başlangıçlı).
-class MonthGrid extends StatelessWidget {
-  const MonthGrid({super.key, required this.year, required this.month, this.selected = const <int>{}, this.busy = const <int>{}, this.events = const <int, Tone>{}, this.today, this.onTap});
-
-  final int year;
-  final int month;
-  final Set<int> selected;
-  final Set<int> busy;
-  final Map<int, Tone> events;
-  final int? today;
-  final ValueChanged<int>? onTap;
-
-  static const months = <String>['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
-  static const _wd = <String>['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
-
   @override
   Widget build(BuildContext context) {
-    final c = context.c;
-    final tt = context.tt;
-    final first = DateTime(year, month).weekday - 1;
-    final days = DateTime(year, month + 1, 0).day;
-    final rows = ((first + days) / 7).ceil();
+    final params = widget.params;
+    Widget option(String param, String label) => SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          value: params[param] == '1',
+          onChanged: (on) => setMarketParams(context, {param: on ? '1' : null}),
+          title: Text(label, style: context.tt.body),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('${months[month - 1]} $year', style: tt.title.copyWith(color: c.textStrong)),
-        const SizedBox(height: 12),
-        Row(children: [for (final w in _wd) Expanded(child: Center(child: Text(w, style: tt.caption.copyWith(color: c.textMuted))))]),
-        const SizedBox(height: 6),
-        for (var r = 0; r < rows; r++)
-          Row(
-            children: [
-              for (var d = 0; d < 7; d++)
-                Expanded(
-                  child: Builder(
-                    builder: (context) {
-                      final day = r * 7 + d - first + 1;
-                      if (day < 1 || day > days) {
-                        return const SizedBox(height: 46);
-                      }
-                      final isBusy = busy.contains(day);
-                      final isSel = selected.contains(day);
-                      final ev = events[day];
-                      return MouseRegion(
-                        cursor: onTap != null && !isBusy ? SystemMouseCursors.click : MouseCursor.defer,
-                        child: GestureDetector(
-                          onTap: isBusy ? null : () => onTap?.call(day),
-                          child: AnimatedContainer(
-                            duration: ThMotion.fast,
-                            height: 42,
-                            margin: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: isSel ? c.brand : (isBusy ? c.fill : (ev != null ? toneColors(context, ev).$1 : Colors.transparent)),
-                              borderRadius: ThRadius.brSm,
-                              border: Border.all(color: day == today ? c.brandText : c.borderSoft),
-                            ),
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Text(
-                                  '$day',
-                                  style: tt.label.copyWith(
-                                    color: isSel ? c.onBrand : (isBusy ? c.textMuted : c.text),
-                                    decoration: isBusy ? TextDecoration.lineThrough : null,
-                                  ),
-                                ),
-                                if (ev != null) Positioned(bottom: 4, child: Container(width: 5, height: 5, decoration: BoxDecoration(color: toneColors(context, ev).$2, shape: BoxShape.circle))),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-            ],
+        FilterGroup(
+          title: 'Irk',
+          child: AsyncBody(ref.watch(breedsProvider), compact: true, onRetry: () => ref.invalidate(breedsProvider), builder: (all) => _breedList(context, all)),
+        ),
+        FilterGroup(
+          title: 'Cinsiyet',
+          child: PillTabs(
+            labels: const ['Tümü', 'Dişi', 'Erkek'],
+            index: math.max(0, const ['', 'disi', 'erkek'].indexOf(params['cinsiyet'] ?? '')),
+            expand: true,
+            onChanged: (i) => setMarketParams(context, {'cinsiyet': const [null, 'disi', 'erkek'][i]}),
           ),
+        ),
+        _RangeFilter(params, title: 'Fiyat aralığı', keys: const ('min', 'max'), stops: _prices, label: fmtTl),
+        _RangeFilter(params, title: 'Yaş', keys: const ('yas_min', 'yas_max'), stops: _ages, label: Fmt.ageShort),
+        _RangeFilter(params, title: 'Canlı ağırlık', keys: const ('kilo_min', 'kilo_max'), stops: _weights, label: Fmt.weightKg),
+        FilterGroup(
+          title: 'İl ve ilçe',
+          child: PlaceField(value: placeParam(ref, params), title: 'İl seç', hint: 'Tüm Türkiye', onChanged: (p) => setPlaceParam(context, p), onClear: () => setPlaceParam(context, null)),
+        ),
+        FilterGroup(title: 'Güven', child: Column(children: [option('onayli', 'Onaylı satıcı'), option('asili', 'Aşıları tam')])),
+        OutlinedButton(onPressed: () => clearMarketFilters(context, params), child: const Text('Filtreleri Temizle')),
       ],
     );
   }
 }
 
-/// Yem ve tarımsal ürün pazarı.
-class FeedMarketPage extends StatefulWidget {
-  const FeedMarketPage({super.key});
+/// Sürgülü aralık süzgeci. Sürgünün iki ucu "sınır yok" demektir; o uç adrese yazılmaz.
+class _RangeFilter extends StatefulWidget {
+  const _RangeFilter(this.params, {required this.title, required this.keys, required this.stops, required this.label});
+
+  final Map<String, String> params;
+  final String title;
+
+  /// Alt ve üst sınırın adresteki adları.
+  final (String, String) keys;
+
+  /// Sürgünün durduğu değerler, küçükten büyüğe.
+  final List<int> stops;
+  final String Function(int value) label;
 
   @override
-  State<FeedMarketPage> createState() => _FeedMarketPageState();
+  State<_RangeFilter> createState() => _RangeFilterState();
 }
 
-class _FeedMarketPageState extends State<FeedMarketPage> {
-  int _tab = 0;
-  bool _shipping = false;
-  int _sort = 0;
-  MarketView _view = MarketView.grid;
-  double _tons = 10;
+class _RangeFilterState extends State<_RangeFilter> {
+  /// Sürgü bırakılana kadar gösterilen alt ve üst sınır.
+  (int?, int?)? _drag;
+
+  @override
+  void didUpdateWidget(_RangeFilter old) {
+    super.didUpdateWidget(old);
+    final (low, high) = widget.keys;
+    if (old.params[low] != widget.params[low] || old.params[high] != widget.params[high]) _drag = null;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final c = context.c;
-    final tt = context.tt;
-    final tab = const ['Yem', 'Tarımsal Ürün', 'Diğer'][_tab];
-    final items = sortListings(listingsOf([ListingKind.feed]).where((l) => l.tags.contains(tab) && (!_shipping || (l.attrs['Nakliye'] ?? '').startsWith('Dahil'))).toList(), _sort);
-    const compare = <(String, String, double, String)>[
-      ('Süt Yemi 21 Protein', '50 kg çuval • 720 TL', 14.40, '%21'),
-      ('Arpa', 'Dökme • 9.500 TL/ton', 9.50, '%11'),
-      ('Yonca Balyası', '25 kg balya • 180 TL', 7.20, '%17'),
-      ('Mısır Silajı', 'Paketli • 3.200 TL/ton', 3.20, '%8'),
-    ];
+    final _RangeFilter(:params, :stops, :label, keys: (lowKey, highKey)) = widget;
+    final last = stops.length - 1;
+    final (low, high) = _drag ?? (numberParam(params, lowKey), numberParam(params, highKey));
+    final start = stops.lastIndexWhere((s) => s <= (low ?? 0));
+    final end = high == null || high > stops.last ? last : stops.indexWhere((s) => s >= high);
+    return FilterGroup(
+      title: widget.title,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RangeSlider(
+            values: RangeValues(start.toDouble(), math.max(start, end).toDouble()),
+            max: last.toDouble(),
+            divisions: last,
+            semanticFormatterCallback: (v) => '${widget.title}: ${label(stops[v.round()])}',
+            onChanged: (v) => setState(() => _drag = (v.start == 0 ? null : stops[v.start.round()], v.end == last ? null : stops[math.max(1, v.end.round())])),
+            onChangeEnd: (_) {
+              if (_drag case (final low, final high)) setMarketParams(context, {lowKey: low?.toString(), highKey: high?.toString()});
+            },
+          ),
+          Text(
+            switch ((low, high)) {
+              (null, null) => 'Fark etmez',
+              (final low?, null) => '${label(low)} ve üstü',
+              (null, final high?) => '${label(high)} ve altı',
+              (final low?, final high?) => '${label(low)} – ${label(high)}',
+            },
+            textAlign: TextAlign.center,
+            style: context.tt.labelSm.copyWith(color: context.c.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────────────────────────────────────────────────────────── Makine pazarı
+/// Tarım makinesi pazarı ve kiralama.
+class MachineryMarketPage extends ConsumerWidget {
+  const MachineryMarketPage({super.key, required this.params, this.rentalOnly = false});
+
+  final Map<String, String> params;
+  final bool rentalOnly;
+
+  static const _tabs = {'satilik': 'Satılık', 'kiralik': 'Kiralık', 'tum': 'Tüm İlanlar'};
+
+  /// Kiralık ilanda model yılı ve çalışma saati, satılıkta kiralama dönemi yoktur.
+  static const _only = {'yil': [0, 2], 'saat': [0], 'donem': [1], 'operatorlu': [1]};
+
+  /// Düğme adı → makine kategorileri.
+  static const _types = <String, List<String>>{
+    'Traktör': ['tractor'],
+    'Biçerdöver': ['combine'],
+    'Römork': ['trailer'],
+    'Balya Makinesi': ['baler'],
+    'Ekipman': ['seeder', 'plough', 'sprayer', 'irrigation', 'milking', 'other'],
+  };
+
+  static const _anyBrand = 'Tüm markalar';
+
+  Future<void> _openFilters(BuildContext context, WidgetRef ref, Map<String, String> params, int tab) async {
+    var brands = const <String>[];
+    final ok = await runAction(context, () async => brands = await ref.read(machineryBrandsProvider.future));
+    if (!ok || !context.mounted) return;
+    await openFilterDialog(context, [
+      numberField(params, 'min', 'En az fiyat', suffix: 'TL', half: true),
+      numberField(params, 'max', 'En çok fiyat', suffix: 'TL', half: true),
+      FieldSpec('marka', 'Marka', initial: params['marka'] ?? _anyBrand, options: [_anyBrand, ...brands]),
+      if (tab != 1) numberField(params, 'yil', 'En eski model yılı', hint: '2015', half: true),
+      if (tab == 0) numberField(params, 'saat', 'En çok çalışma saati', suffix: 'saat', hint: '5.000', half: true),
+      if (tab == 1) choiceField(params, 'donem', 'Kiralama dönemi', ListingLabels.rentalPeriod),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tab = switch (_tabs.keys.toList().indexOf(this.params['sekme'] ?? '')) { < 0 => rentalOnly ? 1 : 0, final i => i };
+    final params = tabParams(this.params, tab, _only);
+    final type = params['kategori'];
+    final brand = params['marka'];
+    final (low, high) = (numberParam(params, 'min'), numberParam(params, 'max'));
+    final year = numberParam(params, 'yil');
+    final hours = numberParam(params, 'saat');
+    final period = choiceParam(params, 'donem', ListingLabels.rentalPeriod);
+    final query = ListingQuery(
+      kinds: const [
+        [ListingKind.machinery],
+        [ListingKind.rental],
+        [ListingKind.machinery, ListingKind.rental],
+      ][tab],
+      filters: {
+        ...commonFilters(ref, params),
+        'categories': ?_types[type],
+        if (brand != null) 'brands': [brand],
+        'min_year': ?year,
+        'max_hours': ?hours,
+        'rental_period': ?period?.key,
+        if (params['operatorlu'] == '1') 'with_operator': true,
+      },
+    );
+    final rentals = tab == 0 ? const <Listing>[] : [...?ref.watch(listingSearchProvider(marketQuery(ref, query, params))).value?.items.where((l) => l.kind == ListingKind.rental)];
     return PageBody(
       children: [
         PageHeader(
-          title: 'Yem ve Ürün Pazarı',
-          subtitle: 'Fabrikadan ve üreticiden toptan, perakende yem ve ürün',
-          icon: AppIcons.feed,
-          actions: [FilledButton.icon(onPressed: () => context.go('/ilan-ver'), icon: const Icon(AppIcons.add, size: 17), label: const Text('İlan Ver'))],
+          title: rentalOnly ? 'Kiralama Hizmetleri' : 'Tarım Makinesi Pazarı',
+          subtitle: rentalOnly ? 'Günlük, haftalık, sezonluk ve operatörlü kiralık makineler' : 'Traktör, biçerdöver, römork ve ekipman',
+          icon: rentalOnly ? AppIcons.rental : AppIcons.tractor,
+          actions: [CreateListingButton(rentalOnly ? ListingKind.rental : ListingKind.machinery)],
         ),
         Wrap(
           spacing: 14,
           runSpacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            PillTabs(labels: const ['Yem', 'Tarımsal Ürün', 'Diğer'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
-            ChoicePill(label: 'Nakliye dahil', icon: AppIcons.truck, selected: _shipping, onTap: () => setState(() => _shipping = !_shipping)),
+            MarketTabs(_tabs, index: tab, only: _only),
+            for (final t in _types.keys) ChoicePill(label: t, selected: type == t, onTap: () => setMarketParams(context, {'kategori': type == t ? null : t})),
+            ProvincePill(params),
+            TogglePill(params, 'onayli', 'Onaylı satıcı', icon: AppIcons.trust),
+            if (tab == 1) TogglePill(params, 'operatorlu', 'Operatörlü'),
+            if (low != null || high != null) ActivePill(Fmt.priceRange(low, high), const ['min', 'max']),
+            if (brand != null) ActivePill(brand, const ['marka']),
+            if (year != null) ActivePill('$year ve sonrası', const ['yil']),
+            if (hours != null) ActivePill('En çok ${Fmt.hours(hours)}', const ['saat']),
+            if (period != null) ActivePill(period.value, const ['donem']),
           ],
         ),
         const SizedBox(height: 22),
-        ResultBar(count: items.length, sort: _sort, onSort: (i) => setState(() => _sort = i), view: _view, onView: (v) => setState(() => _view = v)),
-        ResultsView(items: items, view: _view),
+        ListingResults(query: query, params: params, onFilter: () => _openFilters(context, ref, params, tab), saveName: [?type, ?brand, rentalOnly ? 'kiralık makineler' : 'makine ilanları'].join(' ')),
+        if (rentals.isNotEmpty) ...[const SizedBox(height: 34), RentalBooking(rentals)],
+      ],
+    );
+  }
+}
+
+// ───────────────────────────────────────────────────────────── Yem ve ürün pazarı
+/// Yem ve tarımsal ürün pazarı.
+class FeedMarketPage extends ConsumerWidget {
+  const FeedMarketPage({super.key, required this.params});
+
+  final Map<String, String> params;
+
+  /// Adres değeri, düğme adı, yem grubu ve sunucunun o gruba koyduğu ürünler.
+  static const _tabs = [
+    ('yem', 'Yem', 'feed', ['dairy_feed', 'fattening_feed', 'calf_feed', 'barley', 'corn', 'corn_silage', 'alfalfa', 'straw', 'hay']),
+    ('urun', 'Tarımsal Ürün', 'crop', ['barley', 'wheat', 'corn', 'corn_silage', 'seed', 'fertilizer']),
+    ('diger', 'Diğer', 'other', ['fertilizer']),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tab = math.max(0, _tabs.indexWhere((t) => t.$1 == this.params['sekme']));
+    final chosen = choiceParam(this.params, 'urun', ListingLabels.feedType);
+    final only = {
+      'urun': [for (final (i, t) in _tabs.indexed) if (t.$4.contains(chosen?.key)) i],
+      'protein': const [0, 1],
+    };
+    final params = tabParams(this.params, tab, only);
+    final product = params.containsKey('urun') ? chosen : null;
+    final protein = numberParam(params, 'protein');
+    final query = ListingQuery(
+      kinds: tab == 2 ? const [ListingKind.feed, ListingKind.other] : const [ListingKind.feed],
+      filters: {
+        ...commonFilters(ref, params),
+        'feed_groups': [_tabs[tab].$3],
+        if (product != null) 'feed_types': [product.key],
+        'min_protein': ?protein,
+        if (params['toptan'] == '1') 'wholesale': true,
+        if (params['nakliye'] == '1') 'delivery_included': true,
+      },
+    );
+    final feeds = [...?ref.watch(listingSearchProvider(marketQuery(ref, query, params))).value?.items.where((l) => l.kind == ListingKind.feed)];
+    return PageBody(
+      children: [
+        const PageHeader(
+          title: 'Yem ve Ürün Pazarı',
+          subtitle: 'Fabrikadan ve üreticiden toptan, perakende yem ve ürün',
+          icon: AppIcons.feed,
+          actions: [CreateListingButton(ListingKind.feed)],
+        ),
+        Wrap(
+          spacing: 14,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            MarketTabs({for (final t in _tabs) t.$1: t.$2}, index: tab, only: only),
+            TogglePill(params, 'toptan', 'Toptan', icon: AppIcons.package),
+            TogglePill(params, 'nakliye', 'Nakliye dahil', icon: AppIcons.truck),
+            ProvincePill(params),
+            TogglePill(params, 'onayli', 'Onaylı satıcı', icon: AppIcons.trust),
+            if (product != null) ActivePill(product.value, const ['urun']),
+            if (protein != null) ActivePill('En az ${Fmt.percent(protein)} protein', const ['protein']),
+          ],
+        ),
+        const SizedBox(height: 22),
+        ListingResults(
+          query: query,
+          params: params,
+          onFilter: () => openFilterDialog(context, [
+            choiceField(params, 'urun', 'Ürün', {for (final k in _tabs[tab].$4) k: ListingLabels.feedType[k]!}),
+            if (tab < 2) numberField(params, 'protein', 'En az protein', suffix: '%', hint: '18'),
+          ]),
+          saveName: '${product?.value ?? _tabs[tab].$2} ilanları',
+        ),
         const SizedBox(height: 34),
         LayoutBuilder(
           builder: (context, constraints) {
-            final table = Panel(
-              title: 'Kilogram başına fiyat karşılaştırması',
-              icon: AppIcons.scales,
-              child: Column(
-                children: [
-                  for (final (name, pack, perKg, protein) in compare)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 4,
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: tt.label.copyWith(color: c.textStrong)), Text(pack, style: tt.caption.copyWith(color: c.textMuted))]),
-                          ),
-                          Expanded(
-                            flex: 3,
-                            child: ClipRRect(borderRadius: ThRadius.brPill, child: LinearProgressIndicator(value: perKg / 15, minHeight: 8, backgroundColor: c.fill, color: c.brandText)),
-                          ),
-                          const SizedBox(width: 14),
-                          SizedBox(width: 86, child: Text('${perKg.toStringAsFixed(2).replaceAll('.', ',')} TL/kg', textAlign: TextAlign.right, style: tt.label)),
-                          const SizedBox(width: 10),
-                          AppBadge('$protein protein', tone: Tone.gold),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            );
-            final bulk = Panel(
-              title: 'Toplu sipariş teklifi',
-              icon: AppIcons.package,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('Süt Yemi 21 Protein', style: tt.title),
-                  const SizedBox(height: 12),
-                  Row(children: [Expanded(child: Text('Miktar', style: tt.body.copyWith(color: c.textSecondary))), Text('${_tons.round()} ton', style: tt.label)]),
-                  Slider(value: _tons, min: 1, max: 50, divisions: 49, onChanged: (v) => setState(() => _tons = v)),
-                  Row(children: [Expanded(child: Text('Tahmini tutar', style: tt.title)), Text(fmtTl(_tons.round() * 20 * 720), style: tt.priceLg.copyWith(fontSize: 24, color: c.brandText))]),
-                  const SizedBox(height: 16),
-                  FilledButton(onPressed: () => showToast(context, 'Teklif talebin hazırlandı: ${_tons.round()} ton süt yemi'), child: const Text('Teklif İste')),
-                ],
-              ),
-            );
+            const table = _FeedPrices();
+            if (feeds.isEmpty) return table;
             return constraints.maxWidth > 900
-                ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(flex: 3, child: table), const SizedBox(width: 18), Expanded(flex: 2, child: bulk)])
-                : Column(children: [table, const SizedBox(height: 16), bulk]);
+                ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [const Expanded(flex: 3, child: table), const SizedBox(width: 18), Expanded(flex: 2, child: BulkOrderPanel(feeds))])
+                : Column(children: [table, const SizedBox(height: 16), BulkOrderPanel(feeds)]);
           },
         ),
       ],
+    );
+  }
+}
+
+/// Yayındaki yem ilanlarının türe göre en uygun kilogram fiyatları.
+class _FeedPrices extends ConsumerWidget {
+  const _FeedPrices();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    final tt = context.tt;
+    return Panel(
+      title: 'Kilogram başına fiyat karşılaştırması',
+      icon: AppIcons.scales,
+      child: AsyncBody(
+        ref.watch(feedPricesProvider),
+        compact: true,
+        onRetry: () => ref.invalidate(feedPricesProvider),
+        builder: (rows) {
+          if (rows.isEmpty) return Text('Fiyatı belli yem ilanları geldikçe burada karşılaştırılacak.', style: tt.body.copyWith(color: c.textSecondary));
+          final top = rows.map((r) => r.pricePerKg).max;
+          return Column(
+            children: [
+              for (final r in rows)
+                InkWell(
+                  onTap: () => context.go('/ilan/${r.slug}'),
+                  borderRadius: ThRadius.brSm,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 4,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(r.feedType, style: tt.label.copyWith(color: c.textStrong)),
+                              Text('${priceText(r.price)} TL${r.priceUnit.suffix == null ? '' : ' / ${r.priceUnit.suffix}'} • ${Fmt.count(r.offerCount)} ilan', style: tt.caption.copyWith(color: c.textMuted)),
+                            ],
+                          ),
+                        ),
+                        // Telefonda çubuğa yer kalmaz; yazılar sıkışmasın.
+                        if (!context.isMobile)
+                          Expanded(
+                            flex: 3,
+                            child: ClipRRect(borderRadius: ThRadius.brPill, child: LinearProgressIndicator(value: r.pricePerKg / top, minHeight: 8, backgroundColor: c.fill, color: c.brandText)),
+                          ),
+                        const SizedBox(width: 14),
+                        SizedBox(width: 86, child: Text('${priceText(r.pricePerKg)} TL/kg', textAlign: TextAlign.right, style: tt.label)),
+                        if (r.proteinPct != null) ...[const SizedBox(width: 10), AppBadge('%${Fmt.number(r.proteinPct!, decimals: 1)} protein', tone: Tone.gold)],
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

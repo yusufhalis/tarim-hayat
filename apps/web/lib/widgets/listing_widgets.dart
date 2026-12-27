@@ -1,11 +1,12 @@
+import 'package:core_data/core_data.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../app/app_state.dart';
 import '../app/icons.dart';
-import '../data/data.dart';
+import 'feedback.dart';
 import 'ui.dart';
 
 IconData kindIcon(ListingKind kind) => switch (kind) {
@@ -16,6 +17,7 @@ IconData kindIcon(ListingKind kind) => switch (kind) {
       ListingKind.job => AppIcons.shepherd,
       ListingKind.vet => AppIcons.vet,
       ListingKind.transport => AppIcons.truck,
+      ListingKind.other => AppIcons.package,
     };
 
 Tone badgeTone(String badge) => switch (badge) {
@@ -35,8 +37,8 @@ class ListingVisual extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.c;
-    if (listing.image != null) {
-      return AppImage(listing.image!);
+    if (listing.coverPath != null) {
+      return StoredImage(listing.coverPath!, small: true);
     }
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -66,7 +68,7 @@ class FavoriteButton extends ConsumerWidget {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
-          onTap: () => ref.read(favoritesProvider.notifier).toggle(id),
+          onTap: () => runAction(context, () => ref.read(favoritesProvider.notifier).toggle(id)),
           child: Container(
             width: 34,
             height: 34,
@@ -92,6 +94,11 @@ class FavoriteButton extends ConsumerWidget {
   }
 }
 
+/// Karttaki fiyat; dar kartta sonu kesilmez, yazı küçülür.
+Widget _price(Listing listing, TextStyle style) => Expanded(
+      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(listing.priceLabel, maxLines: 1, style: style)),
+    );
+
 /// Fotoğraflı ilan kartı (ızgara görünümü).
 class ListingCard extends StatelessWidget {
   const ListingCard(this.listing, {super.key});
@@ -102,8 +109,9 @@ class ListingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final tt = context.tt;
+    final badge = listing.specs.badge;
     return HoverCard(
-      onTap: () => context.go('/ilan/${listing.id}'),
+      onTap: () => context.go(listing.routePath),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -113,7 +121,7 @@ class ListingCard extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ListingVisual(listing),
-                if (listing.image != null)
+                if (listing.coverPath != null)
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -128,10 +136,10 @@ class ListingCard extends StatelessWidget {
                   top: 10,
                   child: Row(
                     children: [
-                      if (listing.featured) const AppBadge('Öne Çıkan', tone: Tone.gold, icon: AppIcons.crown, solid: true),
-                      if (listing.featured && listing.urgent) const SizedBox(width: 6),
-                      if (listing.urgent) const AppBadge('Acil', tone: Tone.danger, icon: AppIcons.bolt, solid: true),
-                      if (listing.badge != null && !listing.urgent && !listing.featured) AppBadge(listing.badge!, tone: badgeTone(listing.badge!), solid: true),
+                      if (listing.isFeatured) const AppBadge('Öne Çıkan', tone: Tone.gold, icon: AppIcons.crown, solid: true),
+                      if (listing.isFeatured && listing.isUrgent) const SizedBox(width: 6),
+                      if (listing.isUrgent) const AppBadge('Acil', tone: Tone.danger, icon: AppIcons.bolt, solid: true),
+                      if (badge != null && !listing.isUrgent && !listing.isFeatured) AppBadge(badge, tone: badgeTone(badge), solid: true),
                     ],
                   ),
                 ),
@@ -146,17 +154,16 @@ class ListingCard extends StatelessWidget {
               children: [
                 Text(listing.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: c.textStrong)),
                 const SizedBox(height: 4),
-                Text(listing.specs.join('  •  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
+                Text(listing.specs.summary.join('  •  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
                 const SizedBox(height: 8),
                 IconLabel(AppIcons.pin, listing.location, color: c.textMuted),
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Expanded(
-                      child: Text(listing.priceLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.price.copyWith(color: c.brandText)),
-                    ),
-                    Text(listing.ago, style: tt.caption.copyWith(color: c.textMuted)),
+                    _price(listing, tt.price.copyWith(color: c.brandText)),
+                    const SizedBox(width: 6),
+                    Text(listing.ago(DateTime.now()), style: tt.caption.copyWith(color: c.textMuted)),
                   ],
                 ),
               ],
@@ -178,17 +185,19 @@ class ListingRowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.c;
     final tt = context.tt;
-    final hasPhoto = listing.image != null;
+    final badge = listing.specs.badge;
+    final seller = listing.seller;
+    final mobile = context.isMobile;
     return HoverCard(
-      onTap: () => context.go('/ilan/${listing.id}'),
+      onTap: () => context.go(listing.routePath),
       padding: const EdgeInsets.all(14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (hasPhoto)
+          if (listing.coverPath != null)
             ClipRRect(
               borderRadius: ThRadius.brSm,
-              child: SizedBox(width: 104, height: 84, child: AppImage(listing.image!)),
+              child: SizedBox(width: 104, height: 84, child: StoredImage(listing.coverPath!, small: true)),
             )
           else
             Container(
@@ -205,28 +214,27 @@ class ListingRowCard extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(listing.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: c.textStrong)),
+                      child: Text(listing.title, maxLines: mobile ? 2 : 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: c.textStrong)),
                     ),
-                    if (listing.badge != null) ...[const SizedBox(width: 8), AppBadge(listing.badge!, tone: badgeTone(listing.badge!))],
+                    if (badge != null && !mobile) ...[const SizedBox(width: 8), AppBadge(badge, tone: badgeTone(badge))],
                   ],
                 ),
+                if (badge != null && mobile) ...[const SizedBox(height: 6), AppBadge(badge, tone: badgeTone(badge)), const SizedBox(height: 2)],
                 const SizedBox(height: 4),
-                Text(listing.specs.join('  •  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
+                Text(listing.specs.summary.join('  •  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
                 const SizedBox(height: 8),
                 Row(
                   children: [
                     Flexible(child: IconLabel(AppIcons.pin, listing.location, color: c.textMuted)),
-                    const SizedBox(width: 12),
-                    Stars(listing.rating, count: listing.reviews),
+                    if (seller != null && seller.hasRating) ...[const SizedBox(width: 12), Stars(seller.ratingAvg, count: seller.ratingCount)],
                   ],
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(listing.priceLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.price.copyWith(color: c.brandText, fontSize: 16.5)),
-                    ),
-                    Text(listing.ago, style: tt.caption.copyWith(color: c.textMuted)),
+                    _price(listing, tt.price.copyWith(color: c.brandText, fontSize: 16.5)),
+                    const SizedBox(width: 6),
+                    Text(listing.ago(DateTime.now()), style: tt.caption.copyWith(color: c.textMuted)),
                   ],
                 ),
               ],
@@ -238,49 +246,62 @@ class ListingRowCard extends StatelessWidget {
   }
 }
 
-/// Satıcı özeti kartı.
+/// Satıcı özeti kartı; dokununca satıcının herkese açık sayfası açılır.
 class SellerCard extends StatelessWidget {
-  const SellerCard(this.listing, {super.key});
+  const SellerCard(this.seller, {super.key, this.linked = true});
 
-  final Listing listing;
+  final SellerSummary seller;
+  final bool linked;
 
   @override
   Widget build(BuildContext context) {
+    final card = _card(context);
+    return linked
+        ? MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(onTap: () => context.go(seller.routePath), child: card),
+          )
+        : card;
+  }
+
+  Widget _card(BuildContext context) {
     final c = context.c;
     final tt = context.tt;
+    final now = DateTime.now();
+    final trust = seller.trust(now);
     return Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              InitialsAvatar(listing.seller, size: 52, verified: listing.verified),
+              InitialsAvatar(seller.displayName, size: 52, verified: seller.isVerified, photo: seller.avatarPath),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(listing.seller, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: c.textStrong)),
+                    Text(seller.displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: c.textStrong)),
                     const SizedBox(height: 2),
-                    Text(listing.sellerRole, style: tt.bodySm.copyWith(color: c.textSecondary)),
+                    Text(seller.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
                     const SizedBox(height: 4),
-                    Stars(listing.rating, count: listing.reviews),
+                    if (seller.hasRating) Stars(seller.ratingAvg, count: seller.ratingCount) else Text(seller.ratingLabel, style: tt.caption.copyWith(color: c.textMuted)),
                   ],
                 ),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          const Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              AppBadge('Telefon onaylı', tone: Tone.success, icon: AppIcons.checkCircle),
-              AppBadge('Kimlik onaylı', tone: Tone.success, icon: AppIcons.checkCircle),
-              AppBadge('ÇKS kayıtlı', tone: Tone.brand, icon: AppIcons.verified),
-            ],
-          ),
-          const SizedBox(height: 14),
+          if (!seller.badges.isEmpty) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final label in seller.badges.labels) AppBadge(label, tone: label.startsWith('ÇKS') ? Tone.brand : Tone.success, icon: label.startsWith('ÇKS') ? AppIcons.verified : AppIcons.checkCircle),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: c.fill, borderRadius: ThRadius.brSm),
@@ -292,8 +313,8 @@ class SellerCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Güven puanı 94 / 100', style: tt.label.copyWith(color: c.textStrong)),
-                      Text('Yüksek güven • 2 yıldır üye', style: tt.caption.copyWith(color: c.textSecondary)),
+                      Text('Güven puanı ${trust.score} / 100', style: tt.label.copyWith(color: c.textStrong)),
+                      Text([trust.label, if (seller.tenureLabel(now) != trust.label) seller.tenureLabel(now)].join(' • '), style: tt.caption.copyWith(color: c.textSecondary)),
                     ],
                   ),
                 ),

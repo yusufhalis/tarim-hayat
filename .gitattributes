@@ -1,2 +1,3 @@
 # Kabuk betikleri her ortamda LF satır sonuyla kalmalı (Git Bash, CRLF'li betiği çalıştıramaz).
 *.sh text eol=lf
+*.bat text eol=crlf

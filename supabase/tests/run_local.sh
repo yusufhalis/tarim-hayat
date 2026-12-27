@@ -14,6 +14,7 @@
 #    --tests="08"           Test dosyalarını ayrıca daralt (yalnızca bu numaralar). Verilmezse
 #                           --modules ile seçilen modüllerin testleri.
 #    --quiet                Yalnızca hataları ve özeti yaz
+#    --legacy-grants        Supabase'in eski projelerindeki gibi başla (her tablo API rollerine açık)
 #
 #  Ortam:
 #    PG_BIN   psql'in bulunduğu klasör (varsayılan: <depo>/.devtools/pgsql/bin varsa o)
@@ -39,6 +40,7 @@ KEEP=0
 SEED=1
 TESTS=1
 QUIET=0
+LEGACY=0
 MODULES=""
 TEST_FILTER=""
 for arg in "$@"; do
@@ -47,6 +49,7 @@ for arg in "$@"; do
     --no-seed) SEED=0 ;;
     --no-tests) TESTS=0 ;;
     --quiet) QUIET=1 ;;
+    --legacy-grants) LEGACY=1 ;;
     --modules=*) MODULES="${arg#--modules=}" ;;
     --tests=*) TEST_FILTER="${arg#--tests=}" ;;
     -*) echo "Bilinmeyen seçenek: $arg" >&2; exit 2 ;;
@@ -102,7 +105,7 @@ transform() {
 apply() {
   local file="$1" label="$2"
   local out
-  if out="$(transform "$file" | "$PSQL" -X -q -v ON_ERROR_STOP=1 -d "$DB" -f - 2>&1)"; then
+  if out="$(transform "$file" | "$PSQL" -X -q -v ON_ERROR_STOP=1 -v legacy_grants="$LEGACY" -d "$DB" -f - 2>&1)"; then
     if [ "$QUIET" = 0 ]; then printf '  %-58s%s\n' "$label" "ok"; fi
     # NOTICE dışındaki uyarıları göster (yerel sunucuya özgü wal_level uyarısı hariç)
     echo "$out" | grep -E '^(psql:.*)?(WARNING|UYARI)' | grep -v 'wal_level' || true
@@ -141,12 +144,32 @@ fi
 
 if [ "$TESTS" = 1 ]; then
   say "▶ Testler"
+  files=()
   for f in "$HERE"/*.test.sql; do
     mod="$(module_of "$f")"
-    if selected "$MODULES" "$mod" && selected "$TEST_FILTER" "$mod"; then
-      apply "$f" "tests/$(basename "$f")"
-    fi
+    if selected "$MODULES" "$mod" && selected "$TEST_FILTER" "$mod"; then files+=("$f"); fi
   done
+  # Dosyalar birbirini beklemesin: her işçi veritabanının kendi kopyasında çalışır.
+  workers=$((${#files[@]} < 4 ? ${#files[@]} : 4))
+  out_dir="$(mktemp -d)"
+  pids=()
+  for ((w = 0; w < workers; w++)); do
+    "$PSQL" -X -q -d postgres -c "drop database if exists \"${DB}_$w\" with (force);" >/dev/null 2>&1
+    "$PSQL" -X -q -d postgres -c "create database \"${DB}_$w\" template \"$DB\";" >/dev/null
+    (
+      DB="${DB}_$w"
+      for ((i = w; i < ${#files[@]}; i += workers)); do apply "${files[i]}" "tests/$(basename "${files[i]}")"; done
+    ) >"$out_dir/$w" 2>&1 &
+    pids+=($!)
+  done
+  failed=0
+  for ((w = 0; w < workers; w++)); do
+    wait "${pids[w]}" || failed=1
+    cat "$out_dir/$w"
+    "$PSQL" -X -q -d postgres -c "drop database if exists \"${DB}_$w\" with (force);" >/dev/null 2>&1
+  done
+  rm -rf "$out_dir"
+  if [ "$failed" = 1 ]; then exit 1; fi
 fi
 
 say "▶ Özet"

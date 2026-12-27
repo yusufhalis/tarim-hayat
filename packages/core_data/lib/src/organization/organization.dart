@@ -1,1 +1,1 @@
-// organization — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'organization_repository.dart';

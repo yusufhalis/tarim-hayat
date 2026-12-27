@@ -33,7 +33,7 @@ sealed class AppFailure implements Exception {
 final class NotFoundFailure extends AppFailure {
   /// [message] verilmezse genel ileti kullanılır.
   const NotFoundFailure([
-    super.message = 'Aradığınız içerik bulunamadı.',
+    super.message = 'Aradığın içerik bulunamadı.',
     Object? cause,
   ]) : super(cause: cause);
 
@@ -45,7 +45,7 @@ final class NotFoundFailure extends AppFailure {
 final class UnauthorizedFailure extends AppFailure {
   /// [message] verilmezse genel ileti kullanılır.
   const UnauthorizedFailure([
-    super.message = 'Bu işlem için giriş yapmanız gerekiyor.',
+    super.message = 'Bunun için giriş yapman gerekiyor.',
     Object? cause,
   ]) : super(cause: cause);
 
@@ -57,7 +57,7 @@ final class UnauthorizedFailure extends AppFailure {
 final class ForbiddenFailure extends AppFailure {
   /// [message] verilmezse genel ileti kullanılır.
   const ForbiddenFailure([
-    super.message = 'Bu işlem için yetkiniz bulunmuyor.',
+    super.message = 'Bunun için yetkin yok.',
     Object? cause,
   ]) : super(cause: cause);
 
@@ -67,22 +67,11 @@ final class ForbiddenFailure extends AppFailure {
 
 /// Girilen bilgiler geçersiz.
 final class ValidationFailure extends AppFailure {
-  /// [fieldErrors]: alan adı → Türkçe hata iletisi.
+  /// [message] verilmezse genel ileti kullanılır.
   const ValidationFailure({
-    String message = 'Lütfen işaretli alanları kontrol edin.',
-    this.fieldErrors = const {},
+    String message = 'Girdiğin bilgilerden biri geçerli değil. Kontrol edip yeniden dene.',
     super.cause,
   }) : super(message);
-
-  /// Tek bir alan hatasından oluşturur.
-  ValidationFailure.field(String field, super.message)
-      : fieldErrors = {field: message};
-
-  /// Alan adı → hata iletisi.
-  final Map<String, String> fieldErrors;
-
-  /// [field] alanının hatası; yoksa `null`.
-  String? errorFor(String field) => fieldErrors[field];
 
   @override
   String get code => 'validation';
@@ -93,7 +82,7 @@ final class RateLimitFailure extends AppFailure {
   /// [retryAfter]: yeniden denemeden önce beklenecek süre (biliniyorsa).
   const RateLimitFailure({
     String message =
-        'Çok fazla deneme yaptınız. Lütfen biraz bekleyip tekrar deneyin.',
+        'Çok fazla deneme yaptın. Biraz bekleyip yeniden dene.',
     this.retryAfter,
     super.cause,
   }) : super(message);
@@ -112,7 +101,7 @@ final class RateLimitFailure extends AppFailure {
 final class ConflictFailure extends AppFailure {
   /// [message] verilmezse genel ileti kullanılır.
   const ConflictFailure([
-    super.message = 'Bu işlem şu anki durumla çakışıyor. Sayfayı yenileyip tekrar deneyin.',
+    super.message = 'Bu işlem şu anki durumla çakışıyor. Sayfayı yenileyip yeniden dene.',
     Object? cause,
   ]) : super(cause: cause);
 
@@ -125,7 +114,7 @@ final class NetworkFailure extends AppFailure {
   /// [message] verilmezse genel ileti kullanılır.
   const NetworkFailure([
     super.message =
-        'Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.',
+        'Bağlantı kurulamadı. İnternet bağlantını kontrol edip yeniden dene.',
     Object? cause,
   ]) : super(cause: cause);
 
@@ -140,7 +129,7 @@ final class NetworkFailure extends AppFailure {
 final class UnknownFailure extends AppFailure {
   /// [message] verilmezse genel ileti kullanılır.
   const UnknownFailure({
-    String message = 'Beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.',
+    String message = 'Beklenmeyen bir hata oluştu. Yeniden dene.',
     super.cause,
   }) : super(message);
 
@@ -149,4 +138,8 @@ final class UnknownFailure extends AppFailure {
 
   @override
   bool get isRetryable => true;
+
+  /// Günlükte asıl neden görünsün; arayüz yalnızca [message] gösterir.
+  @override
+  String toString() => cause == null ? super.toString() : '${super.toString()} ← $cause';
 }

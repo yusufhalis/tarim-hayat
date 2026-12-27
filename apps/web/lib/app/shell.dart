@@ -1,20 +1,34 @@
+import 'dart:async';
+
+import 'package:core_data/core_data.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../data/data.dart';
+import '../widgets/feedback.dart';
+import '../widgets/place_picker.dart';
 import '../widgets/ui.dart';
 import 'app_state.dart';
+import 'back_button.dart';
 import 'icons.dart';
 
+/// Menüden ya da bildirimden sayfa açar. Zaten o adresteyken sayfa ilk hâline döner; yoksa
+/// sayfada başka sekmeye geçmiş kullanıcının dokunuşu hiçbir şey yapmıyor görünür.
+void _goTo(BuildContext context, String address) {
+  final router = GoRouter.of(context);
+  if (address != '${router.state.uri}') return router.go(address);
+  // Geri tuşu aynı sayfada iki kez durmasın diye geçmişe eklenmez.
+  Router.neglect(context, () => router.go(address, extra: DateTime.now().millisecondsSinceEpoch));
+}
+
 class _NavItem {
-  const _NavItem(this.label, this.path, this.icon, this.activeIcon, {this.badge});
+  const _NavItem(this.label, this.path, this.icon, this.activeIcon);
   final String label;
   final String path;
   final IconData icon;
   final IconData activeIcon;
-  final int? badge;
 }
 
 const _groups = <(String, List<_NavItem>)>[
@@ -47,32 +61,85 @@ const _groups = <(String, List<_NavItem>)>[
   (
     'TOPLULUK',
     [
-      _NavItem('Mesajlar', '/mesajlar', AppIcons.messages, AppIcons.messagesFill, badge: 3),
+      _NavItem('Mesajlar', '/mesajlar', AppIcons.messages, AppIcons.messagesFill),
       _NavItem('Eğitim', '/egitim-danismanlik', AppIcons.education, AppIcons.educationFill),
       _NavItem('Güven Sistemi', '/guven-sistemi', AppIcons.trust, AppIcons.trustFill),
     ],
   ),
 ];
 
+/// Yalnızca bir kurumun ekibinde olan üyenin gördüğü menü.
+const _organizationGroup = (
+  'KURUM',
+  [_NavItem('Kurumsal Panel', '/kurumsal', AppIcons.buildings, AppIcons.buildings)],
+);
+
+/// Yalnızca TarımHayat ekibinin gördüğü menü.
+const _staffGroup = (
+  'YÖNETİM',
+  [_NavItem('Yönetim Paneli', '/admin', AppIcons.gauge, AppIcons.gauge)],
+);
+
+/// Telefonda soldan açılan menü; geri tuşuyla sayfa değişince kendiliğinden kapanır.
+class _MobileMenu extends StatefulWidget {
+  const _MobileMenu(this.location);
+
+  final String location;
+
+  @override
+  State<_MobileMenu> createState() => _MobileMenuState();
+}
+
+class _MobileMenuState extends State<_MobileMenu> {
+  @override
+  void initState() {
+    super.initState();
+    pageBackHandlers.add(_close);
+  }
+
+  @override
+  void dispose() {
+    pageBackHandlers.remove(_close);
+    super.dispose();
+  }
+
+  /// Telefonun geri tuşu yalnızca açık menüyü kapatır.
+  Future<bool> _close() async {
+    Scaffold.of(context).closeDrawer();
+    return true;
+  }
+
+  @override
+  void didUpdateWidget(_MobileMenu old) {
+    super.didUpdateWidget(old);
+    if (old.location == widget.location) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Scaffold.of(context).closeDrawer();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Drawer(
+        width: 290,
+        backgroundColor: context.c.surface,
+        child: SafeArea(child: _Sidebar(location: widget.location, collapsed: false, inDrawer: true)),
+      );
+}
+
 /// Uygulama kabuğu: masaüstünde sol menü + üst bar, mobilde alt gezinme çubuğu.
-class AppShell extends StatelessWidget {
+class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.child, required this.location});
 
   final Widget child;
   final String location;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(presenceProvider);
     final mobile = context.isMobile;
     return Scaffold(
       backgroundColor: context.c.bg,
-      drawer: mobile
-          ? Drawer(
-              width: 290,
-              backgroundColor: context.c.surface,
-              child: SafeArea(child: _Sidebar(location: location, collapsed: false, inDrawer: true)),
-            )
-          : null,
+      drawer: mobile ? _MobileMenu(location) : null,
       body: SafeArea(
         child: Row(
           children: [
@@ -93,7 +160,7 @@ class AppShell extends StatelessWidget {
   }
 }
 
-class _Sidebar extends StatelessWidget {
+class _Sidebar extends ConsumerWidget {
   const _Sidebar({required this.location, required this.collapsed, this.inDrawer = false});
 
   final String location;
@@ -101,8 +168,10 @@ class _Sidebar extends StatelessWidget {
   final bool inDrawer;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
+    final (staff, organization) = ref.watch(accountProvider.select((a) => (a.value?.isStaff ?? false, a.value?.organizationRole != null)));
+    final unread = ref.watch(badgesProvider.select((b) => b.value?.unreadMessages ?? 0));
     return Container(
       width: inDrawer ? null : (collapsed ? ThLayout.sidebarCollapsedWidth : ThLayout.sidebarWidth),
       decoration: BoxDecoration(
@@ -133,20 +202,23 @@ class _Sidebar extends StatelessWidget {
             child: _CreateButton(collapsed: collapsed),
           ),
           Expanded(
-            child: ListView(
-              padding: EdgeInsets.symmetric(horizontal: collapsed ? 12 : 12, vertical: 4),
-              children: [
-                for (final (title, items) in _groups) ...[
-                  if (!collapsed)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
-                      child: Text(title, style: context.tt.overline.copyWith(color: c.textMuted, fontSize: 10.5)),
-                    )
-                  else
-                    Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Divider(color: c.borderSoft, height: 1)),
-                  for (final item in items) _NavTile(item: item, active: _isActive(item.path), collapsed: collapsed, inDrawer: inDrawer),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (title, items) in [..._groups, if (organization) _organizationGroup, if (staff) _staffGroup]) ...[
+                    if (!collapsed)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
+                        child: Text(title, style: context.tt.overline.copyWith(color: c.textMuted, fontSize: 10.5)),
+                      )
+                    else
+                      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Divider(color: c.borderSoft, height: 1)),
+                    for (final item in items) _NavTile(item: item, badge: item.path == '/mesajlar' ? unread : 0, active: _isActive(item.path), collapsed: collapsed, inDrawer: inDrawer),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           Divider(height: 1, color: c.border),
@@ -166,10 +238,6 @@ class _Sidebar extends StatelessWidget {
                   collapsed: collapsed,
                   inDrawer: inDrawer,
                 ),
-                if (!collapsed) ...[
-                  const SizedBox(height: 8),
-                  const SampleNote(text: 'Tasarım sürümü • örnek içerik'),
-                ],
               ],
             ),
           ),
@@ -215,9 +283,10 @@ class _CreateButton extends StatelessWidget {
 }
 
 class _NavTile extends StatefulWidget {
-  const _NavTile({required this.item, required this.active, required this.collapsed, required this.inDrawer});
+  const _NavTile({required this.item, required this.active, required this.collapsed, required this.inDrawer, this.badge = 0});
 
   final _NavItem item;
+  final int badge;
   final bool active;
   final bool collapsed;
   final bool inDrawer;
@@ -228,6 +297,25 @@ class _NavTile extends StatefulWidget {
 
 class _NavTileState extends State<_NavTile> {
   bool _hover = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) _reveal();
+  }
+
+  @override
+  void didUpdateWidget(_NavTile old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) _reveal();
+  }
+
+  /// Alçak ekranda menünün görünmeyen yerinde kalan seçili satırı ekrana getirir.
+  void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) async {
+        for (final side in [ScrollPositionAlignmentPolicy.keepVisibleAtEnd, ScrollPositionAlignmentPolicy.keepVisibleAtStart]) {
+          if (mounted) await Scrollable.ensureVisible(context, alignmentPolicy: side);
+        }
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +334,7 @@ class _NavTileState extends State<_NavTile> {
             if (widget.inDrawer) {
               Navigator.of(context).pop();
             }
-            context.go(item.path);
+            _goTo(context, item.path);
           },
           child: AnimatedContainer(
             duration: ThMotion.fast,
@@ -259,7 +347,7 @@ class _NavTileState extends State<_NavTile> {
             child: Row(
               mainAxisAlignment: widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
               children: [
-                Icon(widget.active ? item.activeIcon : item.icon, size: 20, color: fg),
+                _CountBadge(widget.collapsed ? widget.badge : 0, child: Icon(widget.active ? item.activeIcon : item.icon, size: 20, color: fg)),
                 if (!widget.collapsed) ...[
                   const SizedBox(width: 12),
                   Expanded(
@@ -270,11 +358,11 @@ class _NavTileState extends State<_NavTile> {
                       style: context.tt.label.copyWith(color: fg, fontWeight: widget.active ? FontWeight.w700 : FontWeight.w600),
                     ),
                   ),
-                  if (item.badge != null)
+                  if (widget.badge > 0)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                       decoration: BoxDecoration(color: c.brand, borderRadius: ThRadius.brPill),
-                      child: Text('${item.badge}', style: context.tt.caption.copyWith(color: c.onBrand, fontSize: 11, fontWeight: FontWeight.w700)),
+                      child: Text(widget.badge > 99 ? '99+' : '${widget.badge}', style: context.tt.caption.copyWith(color: c.onBrand, fontSize: 11, fontWeight: FontWeight.w700)),
                     ),
                 ],
               ],
@@ -295,7 +383,9 @@ class _TopBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
     final mobile = context.isMobile;
-    return Container(
+    final signedIn = ref.watch(isSignedInProvider);
+    final user = ref.watch(accountProvider).value;
+    final bar = Container(
       height: ThLayout.topBarHeight,
       padding: EdgeInsets.symmetric(horizontal: context.gutter),
       decoration: BoxDecoration(color: c.surface, border: Border(bottom: BorderSide(color: c.border))),
@@ -304,7 +394,7 @@ class _TopBar extends ConsumerWidget {
           if (mobile) ...[
             IconButton(tooltip: 'Menü', onPressed: () => Scaffold.of(context).openDrawer(), icon: const Icon(AppIcons.menu)),
             const SizedBox(width: 4),
-            const Expanded(child: Align(alignment: Alignment.centerLeft, child: TarimLogo(height: 30))),
+            const Expanded(child: Align(alignment: Alignment.centerLeft, child: FittedBox(fit: BoxFit.scaleDown, child: TarimLogo(height: 30)))),
           ] else ...[
             const Expanded(child: _GlobalSearch()),
             const SizedBox(width: 14),
@@ -312,20 +402,28 @@ class _TopBar extends ConsumerWidget {
             const SizedBox(width: 6),
           ],
           const ThemeToggle(),
-          const _Notifications(),
-          if (!mobile) ...[
+          if (signedIn) const _Notifications(),
+          if (!signedIn) ...[
+            const SizedBox(width: 6),
+            FilledButton(onPressed: () => context.go(signInPath(context)), child: const Text('Giriş Yap')),
+          ] else if (!mobile && user != null) ...[
             const SizedBox(width: 10),
-            MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: () => context.go('/profil'),
-                child: InitialsAvatar(ref.watch(profileProvider).name, size: 38, verified: true),
+            Tooltip(
+              message: user.name,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => context.go('/profil'),
+                  child: InitialsAvatar(user.name, size: 38, verified: user.badges.isVerified, photo: user.profile.summary.avatarPath),
+                ),
               ),
             ),
           ],
         ],
       ),
     );
+    // Çubuğun yüksekliği sabittir: büyük yazı kullanan tarayıcıda düğmeler taşmasın.
+    return MediaQuery.withClampedTextScaling(maxScaleFactor: 1.05, child: bar);
   }
 }
 
@@ -384,37 +482,29 @@ class _LocationPicker extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
-    final loc = ref.watch(locationProvider);
-    return PopupMenuButton<String>(
-      tooltip: 'Konum seç',
-      offset: const Offset(0, 48),
-      onSelected: ref.read(locationProvider.notifier).select,
-      itemBuilder: (context) => [
-        for (final p in provinces)
-          PopupMenuItem<String>(
-            value: p,
-            child: Row(
-              children: [
-                Icon(p == loc ? AppIcons.pinFill : AppIcons.pin, size: 18, color: p == loc ? c.brandText : c.textMuted),
-                const SizedBox(width: 10),
-                Text(p, style: context.tt.body),
-              ],
-            ),
+    final place = ref.watch(placeProvider);
+    return Tooltip(
+      message: 'Konum seç',
+      child: InkWell(
+        borderRadius: ThRadius.brPill,
+        onTap: () async {
+          final picked = await pickPlace(context);
+          if (picked != null) ref.read(placeProvider.notifier).select(picked);
+        },
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(color: c.fill, borderRadius: ThRadius.brPill, border: Border.all(color: c.border)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(AppIcons.pinFill, size: 17, color: c.brandText),
+              const SizedBox(width: 7),
+              Text(place?.label ?? 'Konum seç', style: context.tt.label.copyWith(color: c.text)),
+              const SizedBox(width: 6),
+              Icon(AppIcons.down, size: 14, color: c.textMuted),
+            ],
           ),
-      ],
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(color: c.fill, borderRadius: ThRadius.brPill, border: Border.all(color: c.border)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(AppIcons.pinFill, size: 17, color: c.brandText),
-            const SizedBox(width: 7),
-            Text(loc, style: context.tt.label.copyWith(color: c.text)),
-            const SizedBox(width: 6),
-            Icon(AppIcons.down, size: 14, color: c.textMuted),
-          ],
         ),
       ),
     );
@@ -442,68 +532,46 @@ class ThemeToggle extends ConsumerWidget {
   }
 }
 
-class _Notifications extends StatelessWidget {
+class _Notifications extends ConsumerWidget {
   const _Notifications();
 
-  static const _items = <(IconData, Tone, String, String, String)>[
-    (AppIcons.handCoins, Tone.gold, 'Yeni teklif', 'Simental Düve ilanınıza 120.000 TL teklif geldi.', '/mesajlar'),
-    (AppIcons.syringe, Tone.danger, 'Aşı zamanı', 'Sağmal grubun şap aşısı 2 gün sonra.', '/suru-yonetimi'),
-    (AppIcons.checkCircle, Tone.success, 'İlanınız yayında', '2016 Model Traktör ilanınız onaylandı.', '/makine-pazari'),
-    (AppIcons.trendUp, Tone.brand, 'Piyasa', 'Yonca balyası bu hafta %3,1 yükseldi.', '/piyasa-raporlari'),
-  ];
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
+    final unread = ref.watch(badgesProvider.select((b) => b.value?.unreadNotifications ?? 0));
+
+    Future<void> markRead(List<int> ids) async {
+      try {
+        await ref.read(engagementRepositoryProvider).markNotificationsRead(ids);
+        if (context.mounted) ref.invalidate(badgesProvider);
+      } on AppFailure {
+        // Okundu bilgisi bir sonraki açılışta yazılır.
+      }
+    }
+
     return PopupMenuButton<String>(
       tooltip: 'Bildirimler',
       offset: const Offset(0, 50),
-      constraints: const BoxConstraints(minWidth: 340, maxWidth: 360),
-      onSelected: (path) => context.go(path),
-      itemBuilder: (context) => [
-        PopupMenuItem<String>(enabled: false, height: 40, child: Text('Bildirimler', style: context.tt.title)),
-        for (final (icon, tone, title, text, path) in _items)
-          PopupMenuItem<String>(
-            value: path,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(color: toneColors(context, tone).$1, borderRadius: ThRadius.brSm),
-                  child: Icon(icon, size: 18, color: toneColors(context, tone).$2),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: context.tt.label.copyWith(color: c.textStrong)),
-                      Text(text, style: context.tt.caption.copyWith(color: c.textSecondary)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
+      clipBehavior: Clip.antiAlias,
+      constraints: const BoxConstraints(minWidth: 340, maxWidth: 360, maxHeight: 560),
+      onSelected: (path) => _goTo(context, path),
+      itemBuilder: (_) => [_NotificationMenu(onSeen: (ids) => unawaited(markRead(ids)))],
       child: Padding(
         padding: const EdgeInsets.all(8),
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             Icon(AppIcons.bell, size: 24, color: c.textSecondary),
-            Positioned(
-              right: -1,
-              top: -1,
-              child: Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(color: c.danger, shape: BoxShape.circle, border: Border.all(color: c.surface, width: 2)),
+            if (unread > 0)
+              Positioned(
+                right: -1,
+                top: -1,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(color: c.danger, shape: BoxShape.circle, border: Border.all(color: c.surface, width: 2)),
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -511,24 +579,162 @@ class _Notifications extends StatelessWidget {
   }
 }
 
-class _BottomNav extends StatelessWidget {
+/// Zilin içeriği: son bildirimler, istenirse daha eskileri.
+class _NotificationMenu extends PopupMenuEntry<String> {
+  const _NotificationMenu({required this.onSeen});
+
+  /// Ekranda ilk kez görünen okunmamış bildirimler.
+  final ValueChanged<List<int>> onSeen;
+
+  @override
+  double get height => 0;
+  @override
+  bool represents(String? value) => false;
+  @override
+  State<_NotificationMenu> createState() => _NotificationMenuState();
+}
+
+class _NotificationMenuState extends State<_NotificationMenu> {
+  /// Bu açılışta okundu yapılanlar; pencere kapanana kadar yeni olarak işaretli kalır.
+  final _fresh = <int>{};
+
+  /// "Daha eski" ile gelenler; ilk sayfa da içindedir ki yeni bildirimle aşağı kayan kaybolmasın.
+  List<AppNotification> _older = const [];
+  String? _cursor;
+  String? _error;
+
+  static (IconData, Tone) _look(AppNotification n) => switch (n.type) {
+        'listing.rejected' || 'offer.rejected' || 'verification.rejected' || 'account.suspension' => (AppIcons.warning, Tone.danger),
+        'listing.expiring' || 'listing.expired' || 'offer.expired' => (AppIcons.clock, Tone.warning),
+        'emergency.new' || 'emergency.accepted' || 'emergency.expired' || 'emergency.closed' => (AppIcons.firstAid, Tone.danger),
+        'herd.birth_near' => (AppIcons.birth, Tone.gold),
+        'review.new' => (AppIcons.star, Tone.gold),
+        'search.match' => (AppIcons.search, Tone.brand),
+        'webinar.soon' => (AppIcons.video, Tone.sky),
+        _ => switch (n.category) {
+            'messages' => (AppIcons.messages, Tone.sky),
+            'offers' => (AppIcons.handCoins, Tone.gold),
+            'appointments' => (AppIcons.calendar, Tone.brand),
+            'reminders' => (AppIcons.syringe, Tone.danger),
+            'price_drops' => (AppIcons.trendDown, Tone.success),
+            'listing_updates' => (AppIcons.checkCircle, Tone.success),
+            'campaigns' => (AppIcons.megaphone, Tone.brand),
+            _ => (AppIcons.bell, Tone.neutral),
+          },
+      };
+
+  Future<void> _more(WidgetRef ref, CursorPage<AppNotification> first) async {
+    setState(() => _error = null);
+    try {
+      final next = await ref.read(engagementRepositoryProvider).notifications(before: _older.isEmpty ? first.nextCursor : _cursor, limit: 50);
+      if (!mounted) return;
+      setState(() {
+        _older = [..._older.isEmpty ? first.items : _older, ...next.items];
+        _cursor = next.nextCursor;
+      });
+    } on AppFailure catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Widget _row(BuildContext context, AppNotification n) {
+    final c = context.c;
+    final (icon, tone) = _look(n);
+    final (bg, fg) = toneColors(context, tone);
+    return InkWell(
+      onTap: () => Navigator.of(context).pop(n.route ?? '/profil'),
+      child: Container(
+        color: _fresh.contains(n.id) ? c.brandSoft : null,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(width: 36, height: 36, decoration: BoxDecoration(color: bg, borderRadius: ThRadius.brSm), child: Icon(icon, size: 18, color: fg)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: Text(n.title, style: context.tt.label.copyWith(color: c.textStrong))),
+                      const SizedBox(width: 8),
+                      Text(Fmt.relativeTime(n.createdAt, DateTime.now()), style: context.tt.caption.copyWith(color: c.textMuted, fontSize: 11)),
+                    ],
+                  ),
+                  if (n.body != null) Text(n.body!, style: context.tt.caption.copyWith(color: c.textSecondary)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _list(BuildContext context, WidgetRef ref, CursorPage<AppNotification> first) {
+    final all = {for (final n in [..._older, ...first.items]) n.id: n}.values.toList()..sort((a, b) => b.id.compareTo(a.id));
+    final seen = [for (final n in all) if (n.isUnread && _fresh.add(n.id)) n.id];
+    if (seen.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => widget.onSeen(seen));
+    if (all.isEmpty) return Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), child: Text('Henüz bildirimin yok.', style: context.tt.bodySm.copyWith(color: context.c.textSecondary)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final n in all) _row(context, n),
+        if (_error != null) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 0), child: Text(_error!, textAlign: TextAlign.center, style: context.tt.bodySm.copyWith(color: context.c.danger))),
+        if ((_older.isEmpty ? first.nextCursor : _cursor) != null) Padding(padding: const EdgeInsets.fromLTRB(16, 10, 16, 6), child: ActionButton(label: 'Daha eski bildirimler', outlined: true, onPressed: () => _more(ref, first))),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 10), child: Text('Bildirimler', style: context.tt.title)),
+          Consumer(builder: (context, ref, _) => AsyncBody(ref.watch(notificationsProvider), compact: true, onRetry: () => ref.invalidate(notificationsProvider), builder: (first) => _list(context, ref, first))),
+        ],
+      );
+}
+
+/// Okunmamış sayısını simgenin köşesinde gösterir.
+class _CountBadge extends StatelessWidget {
+  const _CountBadge(this.count, {required this.child});
+
+  final int count;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Badge(
+        isLabelVisible: count > 0,
+        offset: const Offset(9, -6),
+        backgroundColor: context.c.brand,
+        textColor: context.c.onBrand,
+        label: Text(count > 99 ? '99+' : '$count'),
+        child: child,
+      );
+}
+
+class _BottomNav extends ConsumerWidget {
   const _BottomNav({required this.location});
 
   final String location;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
-    Widget item(String label, String path, IconData icon, IconData active) {
+    final unread = ref.watch(badgesProvider.select((b) => b.value?.unreadMessages ?? 0));
+    Widget item(String label, String path, IconData icon, IconData active, {int badge = 0}) {
       final on = location == path || location.startsWith('$path/');
       final col = on ? c.brandText : c.textMuted;
       return Expanded(
         child: InkWell(
-          onTap: () => context.go(path),
+          onTap: () => _goTo(context, path),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(on ? active : icon, color: col, size: 22),
+              _CountBadge(badge, child: Icon(on ? active : icon, color: col, size: 22)),
               const SizedBox(height: 3),
               Text(label, style: context.tt.caption.copyWith(color: col, fontSize: 11, fontWeight: FontWeight.w600)),
             ],
@@ -565,7 +771,7 @@ class _BottomNav extends StatelessWidget {
               ),
             ),
           ),
-          item('Mesajlar', '/mesajlar', AppIcons.messages, AppIcons.messagesFill),
+          item('Mesajlar', '/mesajlar', AppIcons.messages, AppIcons.messagesFill, badge: unread),
           item('Profil', '/profil', AppIcons.profile, AppIcons.profileFill),
         ],
       ),

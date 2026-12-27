@@ -1,1 +1,1 @@
-// home — modül dışa aktarımları (ilgili ajan dolduracak).
+export 'home_repository.dart';

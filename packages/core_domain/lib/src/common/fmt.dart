@@ -57,6 +57,32 @@ abstract final class Fmt {
     return value < 0 && !isZero ? '-$text' : text;
   }
 
+  /// Kullanıcının yazdığı sayı: `1.250,50` → 1250.5, `24.5` → 24.5,
+  /// `125.000 TL` → 125000, `85 bin` → 85000, `1,2 milyon` → 1200000.
+  ///
+  /// Okunamazsa ya da metinde birden çok sayı varsa (`2 adet 5.000 TL`) `null`
+  /// döner; hangisinin istendiği tahmin edilmez.
+  static num? parse(String? text) {
+    // "125 000" ve "125'000" tek sayıdır; "1000 500" iki ayrı sayı.
+    final s = TrText.trNormalize(text ?? '').replaceAll('−', '-').replaceAllMapped(RegExp(r"(?<![\d.,])\d{1,3}(?:[ ']\d{3})+(?!\d)"), (m) => m[0]!.replaceAll(RegExp("[ ']"), ''));
+    final found = RegExp(r'(-?[.,]?\d[\d.,]*)(?: ?(bin|milyon|mn|milyar|mr)(?=tl|lira|[^a-z]|$))?').allMatches(s).toList();
+    if (found.length != 1) return null;
+    final match = found.single;
+    // "5 binlik", "85K", "1,2M", "12O": kaçla çarpılacağı ya da hangi rakam olduğu belli değil.
+    if (s.substring(match.end).startsWith(RegExp(' ?(bin|mily|k(?![a-z])|m(?![a-z0-9²³]))|o(?![a-z])'))) return null;
+    var digits = match[1]!.replaceAll(RegExp(r'[.,]+$'), '');
+    if (digits.contains(',')) {
+      // Son ayırıcı ondalıktır: Türkçede virgül, İngilizce yazımda nokta.
+      digits = digits.lastIndexOf('.') > digits.lastIndexOf(',') ? digits.replaceAll(',', '') : digits.replaceAll('.', '').replaceAll(',', '.');
+    } else if (RegExp(r'^-?[1-9]\d{0,2}(\.\d{3})+$').hasMatch(digits)) {
+      digits = digits.replaceAll('.', '');
+    }
+    final value = num.tryParse(digits);
+    final scale = switch (match[2]) { 'bin' => 1000, 'milyon' || 'mn' => 1000000, 'milyar' || 'mr' => 1000000000, _ => 1 };
+    // Yuvarlama: 1.005 × 1000 ikilik sayıda 1004.9999999999999 çıkar.
+    return value == null || scale == 1 ? value : (value * scale * 100).round() / 100;
+  }
+
   /// Adet: `count(128450)` → `128.450`.
   static String count(num value) => number(value.round());
 
@@ -263,11 +289,11 @@ abstract final class Fmt {
     return d.year == now.year ? dayMonth : '$dayMonth ${d.year}';
   }
 
-  /// "Son görülme" metni: `Çevrimiçi`, `5 dk önce görüldü`,
+  /// "Son görülme" metni: `Çevrim içi`, `5 dk önce görüldü`,
   /// `2 sa önce görüldü`, `Dün görüldü`, `12 May tarihinde görüldü`.
   static String lastSeen(DateTime d, DateTime now) {
     final diff = now.difference(d);
-    if (diff.inMinutes < 5) return 'Çevrimiçi';
+    if (diff.inMinutes < 5) return 'Çevrim içi';
     final rel = relativeTime(d, now);
     if (rel == 'Dün') return 'Dün görüldü';
     if (rel.endsWith('dk') || rel.endsWith('sa')) return '$rel önce görüldü';

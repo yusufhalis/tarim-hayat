@@ -38,17 +38,6 @@ class PlaceRef {
         addressText: addressText,
       );
 
-  /// Varsayılan demo konumu: Erzurum / Oltu (maketlerdeki gibi).
-  ///
-  /// `districtId` veriye bağlı olduğu için boştur; veri katmanı kendi ilçe
-  /// kimliğini `copyWith(districtId: …)` ile ekler.
-  static const PlaceRef erzurumOltu = PlaceRef(
-    provinceId: 25,
-    provinceName: 'Erzurum',
-    districtName: 'Oltu',
-    point: GeoPoint(40.5469, 41.9958),
-  );
-
   /// İl plaka kodu.
   final int provinceId;
 

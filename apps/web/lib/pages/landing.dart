@@ -1,12 +1,17 @@
 import 'dart:math' as math;
 
+import 'package:core_data/core_data.dart';
+import 'package:core_domain/core_domain.dart';
 import 'package:core_theme/core_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app/icons.dart';
+import '../app/images.dart';
 import '../app/shell.dart';
-import '../data/data.dart';
+import '../widgets/feedback.dart';
 import '../widgets/listing_widgets.dart';
 import '../widgets/motion.dart';
 import '../widgets/ui.dart';
@@ -97,7 +102,7 @@ class _Section extends StatelessWidget {
   }
 }
 
-class _LandingHeader extends StatelessWidget {
+class _LandingHeader extends ConsumerWidget {
   const _LandingHeader({required this.solid});
 
   final bool solid;
@@ -112,10 +117,11 @@ class _LandingHeader extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
     final fg = solid ? c.text : Colors.white;
-    return AnimatedContainer(
+    final signedIn = ref.watch(isSignedInProvider);
+    final bar = AnimatedContainer(
       duration: ThMotion.base,
       height: 76,
       decoration: BoxDecoration(
@@ -141,7 +147,7 @@ class _LandingHeader extends StatelessWidget {
               ],
               const Spacer(),
               ThemeToggle(color: fg),
-              if (!context.isMobile) ...[
+              if (!context.isMobile && !signedIn) ...[
                 const SizedBox(width: 6),
                 TextButton(
                   onPressed: () => context.go('/giris'),
@@ -150,12 +156,20 @@ class _LandingHeader extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: 8),
-              FilledButton(onPressed: () => context.go('/kayit'), child: Text(context.isMobile ? 'Kayıt Ol' : 'Hesap Oluştur')),
+              if (signedIn)
+                FilledButton(onPressed: () => context.go('/ana-sayfa'), child: Text(context.isMobile ? 'Panom' : 'Panoma Git'))
+              else if (context.isMobile)
+                // Telefonda tek düğmeye yer var; giriş sayfasında kayıt bağlantısı da bulunur.
+                FilledButton(onPressed: () => context.go('/giris'), child: const Text('Giriş Yap'))
+              else
+                FilledButton(onPressed: () => context.go('/kayit'), child: const Text('Hesap Oluştur')),
             ],
           ),
         ),
       ),
     );
+    // Yüksekliği sabit tek satır: tarayıcıda büyütülen yazı burada sığmaz.
+    return MediaQuery.withClampedTextScaling(maxScaleFactor: 1.05, child: bar);
   }
 }
 
@@ -294,9 +308,9 @@ class _HeroSearchState extends State<_HeroSearch> {
   }
 
   void _go() {
-    final path = _tabs[_tab].$3;
     final q = _q.text.trim();
-    context.go(q.isEmpty || _tab != 0 ? path : '$path?q=${Uri.encodeQueryComponent(q)}');
+    // Yazılan kelime hayvan sekmesinde hayvanlarda, ötekilerde bütün pazarlarda aranır.
+    context.go(q.isEmpty ? _tabs[_tab].$3 : Uri(path: '/ilanlar/hayvan', queryParameters: {'q': q, if (_tab == 0) 'tur': ListingKind.animal.dbValue}).toString());
   }
 
   @override
@@ -381,21 +395,47 @@ class _HeroSearchState extends State<_HeroSearch> {
   }
 }
 
-class _HeroCards extends StatelessWidget {
+/// Ön yüzdeki çizimlerde gösterilen fotoğraflı ilanlar.
+List<Listing> _photoListings(WidgetRef ref) => [for (final l in ref.watch(featuredListingsProvider).value ?? const <Listing>[]) if (l.coverPath != null) l];
+
+class _HeroCards extends ConsumerWidget {
   const _HeroCards();
 
   @override
-  Widget build(BuildContext context) {
-    final a = listingById('satilik-simental-duve-erzurum-oltu-10482')!;
-    final b = listingById('kuzulu-koyun-20-bas-sivas-zara-10562')!;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final listings = _photoListings(ref);
+    final escrow = ref.watch(appConfigProvider).value?.escrowEnabled ?? false;
+    // Yayında fotoğraflı ilan yoksa aynı kartlar pazarı tanıtır.
+    Widget card(int i, _GlassCard promo) => AnimatedSwitcher(duration: ThMotion.slow, child: i < listings.length ? _GlassCard.listing(listings[i], width: promo.width) : promo);
     return SizedBox(
       height: 560,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(right: 0, top: 0, child: Reveal(delay: 420, dy: 40, child: FloatDrift(child: _GlassListing(a, width: 296)))),
-          Positioned(left: 0, bottom: 16, child: Reveal(delay: 560, dy: 40, child: FloatDrift(phase: 0.45, child: _GlassListing(b, width: 238)))),
-          const Positioned(right: 0, bottom: 34, child: Reveal(delay: 820, dy: 30, child: FloatDrift(phase: 0.2, amplitude: 6, child: _MilkChip()))),
+          Positioned(
+            right: 0,
+            top: 0,
+            child: Reveal(
+              delay: 420,
+              dy: 40,
+              child: FloatDrift(
+                child: card(0, const _GlassCard(width: 296, route: '/ilanlar/hayvan', image: AppImage('cattle/simental_05.jpg'), title: 'Hayvan Pazarı', line: 'Irk, yaş, kilo ve konuma göre ara', highlight: 'İlanlara Bak')),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            bottom: 16,
+            child: Reveal(
+              delay: 560,
+              dy: 40,
+              child: FloatDrift(
+                phase: 0.45,
+                child: card(1, const _GlassCard(width: 238, route: '/makine-pazari', image: AppImage('machinery/tractor_field_01.jpg'), title: 'Tarım Makineleri', line: 'Satılık ve kiralık traktör', highlight: 'Makinelere Bak')),
+              ),
+            ),
+          ),
+          const Positioned(right: 0, bottom: 34, child: Reveal(delay: 820, dy: 30, child: FloatDrift(phase: 0.2, amplitude: 6, child: _MarketChip()))),
           Positioned(
             right: 0,
             top: 318,
@@ -420,8 +460,8 @@ class _HeroCards extends StatelessWidget {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Emanet ödeme', style: context.tt.label.copyWith(color: Colors.white)),
-                          Text('Teslim alınca para aktarılır', style: context.tt.caption.copyWith(color: Colors.white70)),
+                          Text(escrow ? 'Emanet ödeme' : 'Doğrulanmış üyeler', style: context.tt.label.copyWith(color: Colors.white)),
+                          Text(escrow ? 'Teslim alınca para aktarılır' : 'Rozetler belgeyle verilir', style: context.tt.caption.copyWith(color: Colors.white70)),
                         ],
                       ),
                     ],
@@ -436,13 +476,16 @@ class _HeroCards extends StatelessWidget {
   }
 }
 
-/// Kahraman alanındaki küçük süt verimi kartı.
-class _MilkChip extends StatelessWidget {
-  const _MilkChip();
+/// Kahraman alanındaki küçük piyasa kartı; yeterli fiyat kaydı yoksa sürü defterini tanıtır.
+class _MarketChip extends ConsumerWidget {
+  const _MarketChip();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tt = context.tt;
+    final products = [for (final p in ref.watch(marketOverviewProvider).value?.priced ?? const <MarketProduct>[]) if (p.series.length > 1) p];
+    final product = products.where((p) => p.slug.contains('sut')).firstOrNull ?? products.firstOrNull;
+    final change = product?.changePct;
     return Container(
       width: 206,
       padding: const EdgeInsets.fromLTRB(16, 13, 16, 14),
@@ -457,27 +500,53 @@ class _MilkChip extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(AppIcons.dairy, size: 17, color: Color(0xFF7DB7FF)),
+              Icon(product == null ? AppIcons.herd : AppIcons.market, size: 17, color: const Color(0xFF7DB7FF)),
               const SizedBox(width: 7),
-              Expanded(child: Text('Bugünkü süt', style: tt.caption.copyWith(color: Colors.white70))),
-              Text('+%4,2', style: tt.caption.copyWith(color: const Color(0xFF5BE89B), fontWeight: FontWeight.w700)),
+              Expanded(child: Text(product?.name ?? 'Sürü defteri', maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.caption.copyWith(color: Colors.white70))),
+              if (change != null && change != 0)
+                Text(Fmt.percent(change, signed: true), style: tt.caption.copyWith(color: change > 0 ? const Color(0xFF5BE89B) : const Color(0xFFFF9B8F), fontWeight: FontWeight.w700)),
             ],
           ),
           const SizedBox(height: 6),
-          Text('712 litre', style: tt.h3.copyWith(color: Colors.white)),
-          const SizedBox(height: 8),
-          const Sparkline(milkYield30, width: 174, height: 38, color: Color(0xFF5BE89B)),
+          if (product == null) ...[
+            Text('Aşı, süt, gebelik', style: tt.title.copyWith(color: Colors.white)),
+            const SizedBox(height: 3),
+            Text('Hepsi tek ekranda', style: tt.caption.copyWith(color: Colors.white70)),
+          ] else ...[
+            Text('${product.priceText} ${product.unit}', maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.h3.copyWith(color: Colors.white)),
+            const SizedBox(height: 8),
+            Sparkline([for (final m in product.series) m.price], width: 174, height: 38, color: const Color(0xFF5BE89B)),
+          ],
         ],
       ),
     );
   }
 }
 
-class _GlassListing extends StatelessWidget {
-  const _GlassListing(this.listing, {required this.width});
+/// Kahraman alanındaki cam kart: yayındaki bir ilan ya da bir pazarın tanıtımı.
+class _GlassCard extends StatelessWidget {
+  const _GlassCard({required this.width, required this.route, required this.image, required this.title, required this.line, required this.highlight})
+      : badge = null,
+        city = null;
 
-  final Listing listing;
+  _GlassCard.listing(Listing l, {required this.width})
+      : route = l.routePath,
+        image = ListingVisual(l),
+        title = l.title,
+        line = l.specs.summary.join('  •  '),
+        highlight = l.priceLabel,
+        city = l.place?.provinceName,
+        badge = l.isFeatured ? const AppBadge('Öne Çıkan', tone: Tone.gold, icon: AppIcons.crown, solid: true) : AppBadge(l.kind.label, solid: true),
+        super(key: ValueKey(l.id));
+
   final double width;
+  final String route;
+  final Widget image;
+  final String title;
+  final String line;
+  final String highlight;
+  final String? city;
+  final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -485,7 +554,7 @@ class _GlassListing extends StatelessWidget {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
-        onTap: () => context.go('/ilan/${listing.id}'),
+        onTap: () => context.go(route),
         child: Container(
           width: width,
           clipBehavior: Clip.antiAlias,
@@ -503,8 +572,8 @@ class _GlassListing extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    ListingVisual(listing),
-                    const Positioned(left: 10, top: 10, child: Row(children: [AppBadge('Öne Çıkan', tone: Tone.gold, icon: AppIcons.crown, solid: true)])),
+                    image,
+                    if (badge case final badge?) Positioned(left: 10, top: 10, child: Row(children: [badge])),
                   ],
                 ),
               ),
@@ -513,16 +582,19 @@ class _GlassListing extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(listing.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: Colors.white)),
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.title.copyWith(color: Colors.white)),
                     const SizedBox(height: 3),
-                    Text(listing.specs.join('  •  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: Colors.white70)),
+                    Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: Colors.white70)),
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        Expanded(child: Text(listing.priceLabel, maxLines: 1, style: tt.price.copyWith(color: const Color(0xFF5BE89B), fontSize: 17))),
-                        const Icon(AppIcons.pin, size: 14, color: Colors.white60),
-                        const SizedBox(width: 3),
-                        Text(listing.city, style: tt.caption.copyWith(color: Colors.white60)),
+                        Expanded(child: Text(highlight, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.price.copyWith(color: const Color(0xFF5BE89B), fontSize: 17))),
+                        if (city case final city?) ...[
+                          const Icon(AppIcons.pin, size: 14, color: Colors.white60),
+                          const SizedBox(width: 3),
+                          Text(city, style: tt.caption.copyWith(color: Colors.white60)),
+                        ] else
+                          const Icon(AppIcons.arrowRight, size: 16, color: Color(0xFF5BE89B)),
                       ],
                     ),
                   ],
@@ -537,12 +609,17 @@ class _GlassListing extends StatelessWidget {
 }
 
 // ───────────────────────────────────────────────────────────── Fiyat bandı
-class _PriceTicker extends StatelessWidget {
+/// Son girilen piyasa fiyatları; fiyat yoksa bant hiç görünmez.
+class _PriceTicker extends ConsumerWidget {
   const _PriceTicker();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
+    final tt = context.tt;
+    final market = ref.watch(marketOverviewProvider).value;
+    final prices = market?.priced ?? const <MarketProduct>[];
+    if (prices.isEmpty) return const SizedBox.shrink();
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
@@ -559,26 +636,28 @@ class _PriceTicker extends StatelessWidget {
                 children: [
                   Icon(AppIcons.marketFill, size: 18, color: c.brandText),
                   const SizedBox(width: 8),
-                  Text('Piyasa Endeksi', style: context.tt.label),
-                  const SizedBox(width: 10),
-                  const SampleNote(),
+                  Text('Piyasa Endeksi', style: tt.label),
+                  if (market?.updatedAt case final day?) ...[const SizedBox(width: 10), Text(Fmt.dateShort(day), style: tt.caption.copyWith(color: c.textMuted))],
                 ],
               ),
             ),
           Expanded(
             child: Ticker2(
+              key: ValueKey(prices.length),
               itemWidth: 262,
               height: 58,
               children: [
-                for (final m in marketPrices)
+                for (final p in prices)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(m.name, style: context.tt.bodySm.copyWith(color: c.textSecondary)),
+                      Flexible(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary))),
                       const SizedBox(width: 8),
-                      Text('${priceText(m.price)} ${m.unit.split('/').first}', style: context.tt.label.copyWith(color: c.textStrong)),
-                      const SizedBox(width: 8),
-                      Icon(m.change >= 0 ? AppIcons.trendUp : AppIcons.trendDown, size: 14, color: m.change >= 0 ? c.success : c.danger),
+                      Text('${p.priceText} ${p.unit.split('/').first}', style: tt.label.copyWith(color: c.textStrong)),
+                      if (p.changePct case final change? when change != 0) ...[
+                        const SizedBox(width: 8),
+                        Icon(change > 0 ? AppIcons.trendUp : AppIcons.trendDown, size: 14, color: change > 0 ? c.success : c.danger),
+                      ],
                     ],
                   ),
               ],
@@ -588,14 +667,6 @@ class _PriceTicker extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 512.5 → "512,50"; 9480 → "9.480".
-String priceText(double v) {
-  if (v >= 1000 || v == v.roundToDouble()) {
-    return fmtInt(v);
-  }
-  return v.toStringAsFixed(2).replaceAll('.', ',');
 }
 
 // ───────────────────────────────────────────────────────────── Rakamlar
@@ -624,9 +695,9 @@ class _Stats extends StatelessWidget {
           gap: 24,
           children: [
             stat(81, '', ' il', 'Türkiye geneli kapsam', AppIcons.map),
-            stat(18, '', ' modül', 'Pazardan sürü takibine', AppIcons.all),
+            stat(8, '', ' çeşit', 'İlan ve hizmet', AppIcons.all),
             stat(7, '', ' rol', 'Üreticiden nakliyeciye', AppIcons.users),
-            stat(24, '7/', '', 'Acil veteriner erişimi', AppIcons.firstAid),
+            stat(24, '7/', '', 'Acil veteriner çağrısı', AppIcons.firstAid),
           ],
         ),
       ),
@@ -645,9 +716,9 @@ class _Modules extends StatelessWidget {
       const _PhotoModule(title: 'Hayvan Alım-Satım', text: 'Büyükbaş, küçükbaş, damızlık, kurbanlık… Irk, yaş, ağırlık ve konuma göre filtrele, yan yana karşılaştır.', image: 'cattle/simental_05.jpg', icon: AppIcons.cow, path: '/ilanlar/hayvan', big: true),
       const _PhotoModule(title: 'Tarım Makineleri', text: 'Satılık ve operatörlü kiralık traktör, biçerdöver, römork.', image: 'machinery/tractor_field_01.jpg', icon: AppIcons.tractor, path: '/makine-pazari'),
       const _PhotoModule(title: 'Yem ve Ürünler', text: 'Fabrikadan ve üreticiden toptan, perakende.', image: 'feed/hay_bales_01.jpg', icon: AppIcons.feed, path: '/yem-ve-urunler'),
-      const _PhotoModule(title: 'Çoban İlanları', text: 'Şeffaf maaş, doğrulanmış işveren, referanslı çoban.', image: 'farm/shepherd_03.jpg', icon: AppIcons.shepherd, path: '/coban-ilanlari'),
-      const _PhotoModule(title: 'Veteriner Hizmetleri', text: 'En yakın hekime dakikalar içinde ulaş.', image: 'vet/cattle_exam_01.jpg', icon: AppIcons.vet, path: '/veteriner-hizmetleri'),
-      const _PhotoModule(title: 'Nakliye Ağı', text: 'Belgeli araçlar, güzergâh arama, boş dönüş fırsatları.', image: 'transport/livestock_truck_01.jpg', icon: AppIcons.truck, path: '/nakliye-agi'),
+      const _PhotoModule(title: 'Çoban İlanları', text: 'Maaş, sigorta ve konaklama koşullarını karşılaştır, beğendiğine hemen başvur.', image: 'farm/shepherd_03.jpg', icon: AppIcons.shepherd, path: '/coban-ilanlari'),
+      const _PhotoModule(title: 'Veteriner Hizmetleri', text: 'Bölgendeki hekimi bul, randevu iste, acilde çağrı gönder.', image: 'vet/cattle_exam_01.jpg', icon: AppIcons.vet, path: '/veteriner-hizmetleri'),
+      const _PhotoModule(title: 'Nakliye Ağı', text: 'Güzergâhına uygun aracı bul, boş dönüş ilanlarına bak.', image: 'transport/livestock_truck_01.jpg', icon: AppIcons.truck, path: '/nakliye-agi'),
       const _PhotoModule(title: 'Eğitim Akademisi', text: 'Sürü besleme, buzağı bakımı, dijital çiftçilik.', image: 'education/tablet_field_01.jpg', icon: AppIcons.education, path: '/egitim-danismanlik'),
     ];
     return _Section(
@@ -656,7 +727,7 @@ class _Modules extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const ScrollReveal(
-            child: SectionHeader('Çiftliğin tüm işleri, tek platformda', overline: 'PAZARYERİ VE HİZMETLER', subtitle: 'İlan vermekten nakliyeye, veterinerden finansmana kadar her adım birbirine bağlı çalışır.', center: true),
+            child: SectionHeader('Çiftliğin tüm işleri, tek platformda', overline: 'PAZARYERİ VE HİZMETLER', subtitle: 'İlan vermekten nakliyeye, veterinerden finansmana kadar ihtiyacın olan her şey bir arada.', center: true),
           ),
           const SizedBox(height: 14),
           if (desktop) ...[
@@ -703,7 +774,7 @@ class _Modules extends StatelessWidget {
             ResponsiveGrid(
               minItemWidth: 300,
               maxColumns: 2,
-              children: [for (final card in cards) SizedBox(height: card.big ? 270 : 230, child: card)],
+              children: [for (final card in cards) SizedBox(height: MediaQuery.textScalerOf(context).scale(card.big ? 270 : 230), child: card)],
             ),
         ],
       ),
@@ -786,7 +857,8 @@ class _PhotoModuleState extends State<_PhotoModule> {
                       ],
                     ),
                     const Spacer(),
-                    Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: (widget.big ? tt.h1 : tt.h3).copyWith(color: Colors.white)),
+                    // Dar ekranda büyük başlık kesilmesin, biraz küçülsün.
+                    FittedBox(fit: BoxFit.scaleDown, child: Text(widget.title, maxLines: 1, style: (widget.big ? tt.h1 : tt.h3).copyWith(color: Colors.white))),
                     const SizedBox(height: 6),
                     Text(
                       widget.text,
@@ -805,24 +877,45 @@ class _PhotoModuleState extends State<_PhotoModule> {
   }
 }
 
-class _FeaturedSection extends StatelessWidget {
+class _FeaturedSection extends ConsumerWidget {
   const _FeaturedSection();
 
   @override
-  Widget build(BuildContext context) {
-    final items = featuredListings.take(4).toList();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final featured = ref.watch(featuredListingsProvider);
+    // Tanıtım sayfasında bağlantı hatası gösterilmez; bölüm hiç çizilmez.
+    if (featured.hasError && !featured.hasValue) return const SizedBox.shrink();
+    final items = featured.value?.take(4).toList();
     return _Section(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ScrollReveal(
-            child: SectionHeader('Öne çıkan ilanlar', overline: 'VİTRİN', subtitle: 'Hayvandan traktöre, bugün yayında olanlardan seçmeler.', actionLabel: 'Tümünü Gör', onAction: () => context.go('/ilanlar/hayvan')),
+            child: SectionHeader(
+              'Öne çıkan ilanlar',
+              overline: 'VİTRİN',
+              subtitle: items == null || items.isEmpty ? null : 'Hayvandan traktöre, bugün yayında olanlardan seçmeler.',
+              actionLabel: 'Tümünü Gör',
+              onAction: () => context.go('/ilanlar/hayvan'),
+            ),
           ),
-          ResponsiveGrid(
-            minItemWidth: 260,
-            maxColumns: 4,
-            children: [for (var i = 0; i < items.length; i++) ScrollReveal(delay: Duration(milliseconds: 80 * i), child: ListingCard(items[i]))],
-          ),
+          if (items == null)
+            const LoadingBox(height: 320)
+          else if (items.isEmpty)
+            ScrollReveal(
+              child: EmptyState(
+                title: 'Vitrin ilk ilanını bekliyor',
+                text: 'Yayına giren ilanlar burada görünür. İlk ilanı sen ver, alıcılar önce seni görsün.',
+                icon: AppIcons.crown,
+                action: FilledButton.icon(onPressed: () => context.go('/ilan-ver'), icon: const Icon(AppIcons.add, size: 18), label: const Text('Ücretsiz İlan Ver')),
+              ),
+            )
+          else
+            ResponsiveGrid(
+              minItemWidth: 260,
+              maxColumns: 4,
+              children: [for (var i = 0; i < items.length; i++) ScrollReveal(delay: Duration(milliseconds: 80 * i), child: ListingCard(items[i]))],
+            ),
         ],
       ),
     );
@@ -877,7 +970,7 @@ class _HerdShowcase extends StatelessWidget {
           const SizedBox(height: 26),
           bullet(AppIcons.syringe, 'Aşı takvimi ve hatırlatmalar', 'Yaklaşan aşıları kaçırma, toplu kayıt gir.'),
           bullet(AppIcons.market, 'Süt verimi ve kârlılık grafikleri', 'Hayvan bazında verim eğrisi, aylık gelir-gider.'),
-          bullet(AppIcons.tree, 'Soy ağacı', 'Damızlık değerini belgele, ilanına tek tıkla ekle.'),
+          bullet(AppIcons.tree, 'Soy ağacı', 'Anne, baba ve yavruları kaydet, soyunu tek bakışta gör.'),
           const SizedBox(height: 8),
           FilledButton.icon(onPressed: () => context.go('/suru-yonetimi'), icon: const Icon(AppIcons.herd, size: 18), label: const Text('Sürü Yönetimini İncele')),
         ],
@@ -906,29 +999,50 @@ class _HerdShowcase extends StatelessWidget {
   }
 }
 
+/// Sürü defterinin tanıtım penceresi. Kişiye özel sayılar yerine neyin tutulduğu anlatılır.
 class _HerdFrame extends StatelessWidget {
   const _HerdFrame();
+
+  static const _tiles = <(IconData, String, String)>[
+    (AppIcons.cow, 'Hayvan', 'Küpe ve ırk'),
+    (AppIcons.dairy, 'Süt', 'Günlük litre'),
+    (AppIcons.syringe, 'Aşı', 'Hatırlatmalı'),
+  ];
+  static const _rows = <(IconData, String, String, String, Tone)>[
+    (AppIcons.birth, 'Gebelik', 'Beklenen doğum', 'Takvim', Tone.gold),
+    (AppIcons.wallet, 'Gelir ve gider', 'Ay ay karşılaştırma', 'Grafik', Tone.success),
+    (AppIcons.tree, 'Soy kaydı', 'Anne, baba, yavru', 'Soy ağacı', Tone.sky),
+  ];
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     final tt = context.tt;
     Widget dot(Color col) => Container(width: 10, height: 10, margin: const EdgeInsets.only(right: 6), decoration: BoxDecoration(color: col, shape: BoxShape.circle));
-    Widget kpi(String v, String l, IconData icon) => Expanded(
+    Widget tile(IconData icon, String title, String text) => Expanded(
           child: Container(
-            padding: const EdgeInsets.all(14),
+            padding: EdgeInsets.all(context.isMobile ? 11 : 14),
             decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: ThRadius.brSm, border: Border.all(color: c.border)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(icon, size: 18, color: c.brandText),
                 const SizedBox(height: 8),
-                Text(v, maxLines: 1, style: tt.h3.copyWith(color: c.textStrong)),
-                Text(l, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.caption.copyWith(color: c.textMuted)),
+                FitText(title, style: tt.title.copyWith(color: c.textStrong)),
+                FitText(text, style: tt.caption.copyWith(color: c.textMuted)),
               ],
             ),
           ),
         );
+    // Telefonda başlık ile açıklaması alt alta yazılır; yan yana ikisi de kesiliyor.
+    Widget line(String title, String text) {
+      final name = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.label.copyWith(color: c.text));
+      final note = Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary));
+      return context.isMobile
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, note])
+          : Row(children: [Expanded(flex: 2, child: name), Expanded(flex: 3, child: note)]);
+    }
+
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -967,37 +1081,50 @@ class _HerdFrame extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(children: [kpi('42', 'Toplam hayvan', AppIcons.cow), const SizedBox(width: 10), kpi('712 lt', 'Bugünkü süt', AppIcons.dairy), const SizedBox(width: 10), kpi('3', 'Yaklaşan aşı', AppIcons.syringe)]),
+                Row(
+                  children: [
+                    for (final (i, (icon, title, text)) in _tiles.indexed) ...[if (i > 0) const SizedBox(width: 10), tile(icon, title, text)],
+                  ],
+                ),
                 const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(color: c.surfaceRaised, borderRadius: ThRadius.brSm, border: Border.all(color: c.border)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: Text('Süt verimi — son 30 gün', style: tt.label.copyWith(color: c.textStrong))),
-                          const DeltaBadge(4.2),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      const LineAreaChart(values: milkYield30, height: 190),
-                    ],
+                ClipRRect(
+                  borderRadius: ThRadius.brSm,
+                  child: SizedBox(
+                    height: 238,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        const AppImage('cattle/herd_barn_01.jpg'),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x1A06100A), Color(0xE606100A)], stops: [0.35, 1])),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Text('Küpe numarası yeter', style: tt.title.copyWith(color: Colors.white)),
+                              const SizedBox(height: 2),
+                              Text('Günlük sütü yazdıkça son 30 günün verim eğrisi kendiliğinden çizilir.', style: tt.bodySm.copyWith(color: Colors.white.withValues(alpha: 0.84))),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 14),
-                for (final a in herdAnimals.take(3))
+                for (final (icon, title, text, badge, tone) in _rows)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     child: Row(
                       children: [
-                        Icon(AppIcons.tag, size: 15, color: c.textMuted),
-                        const SizedBox(width: 8),
-                        Expanded(flex: 3, child: Text(a.tag, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.numeric.copyWith(fontSize: 12.5, color: c.textSecondary))),
-                        Expanded(flex: 2, child: Text(a.name, maxLines: 1, style: tt.label.copyWith(color: c.text))),
-                        Expanded(flex: 2, child: Text(a.breed, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary))),
-                        AppBadge(a.status, tone: a.status == 'Gebe' ? Tone.gold : Tone.success),
+                        Icon(icon, size: 16, color: c.textMuted),
+                        const SizedBox(width: 10),
+                        Expanded(child: line(title, text)),
+                        const SizedBox(width: 6),
+                        AppBadge(badge, tone: tone),
                       ],
                     ),
                   ),
@@ -1011,7 +1138,7 @@ class _HerdFrame extends StatelessWidget {
 }
 
 // ───────────────────────────────────────────────────────────── Emanet adımları
-class _EscrowSteps extends StatelessWidget {
+class _EscrowSteps extends ConsumerWidget {
   const _EscrowSteps();
 
   static const _steps = <(IconData, String, String)>[
@@ -1022,15 +1149,21 @@ class _EscrowSteps extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
     final tt = context.tt;
+    final open = ref.watch(appConfigProvider).value?.escrowEnabled ?? false;
     return _Section(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ScrollReveal(
-            child: SectionHeader('Güvenli ticaret, güçlü tarım', overline: 'GÜVEN SİSTEMİ', subtitle: 'Yüksek tutarlı alım-satımda iki tarafı da koruyan emanet ödeme akışı.', center: true),
+          ScrollReveal(
+            child: SectionHeader(
+              'Güvenli ticaret, güçlü tarım',
+              overline: 'GÜVEN SİSTEMİ',
+              subtitle: 'Yüksek tutarlı alım-satımda iki tarafı da koruyan emanet ödeme akışı.${open ? '' : ' Lisanslı ödeme kuruluşu bağlandığında açılacak.'}',
+              center: true,
+            ),
           ),
           const SizedBox(height: 22),
           ResponsiveGrid(
@@ -1060,7 +1193,7 @@ class _EscrowSteps extends StatelessWidget {
                         const SizedBox(height: 18),
                         Text(_steps[i].$2, style: tt.title.copyWith(color: c.textStrong)),
                         const SizedBox(height: 6),
-                        SizedBox(height: 42, child: Text(_steps[i].$3, maxLines: 2, style: tt.bodySm.copyWith(color: c.textSecondary))),
+                        SizedBox(height: MediaQuery.textScalerOf(context).scale(42), child: Text(_steps[i].$3, maxLines: 2, style: tt.bodySm.copyWith(color: c.textSecondary))),
                       ],
                     ),
                   ),
@@ -1079,24 +1212,25 @@ class _Audiences extends StatelessWidget {
 
   static const _roles = <(IconData, String, String)>[
     (AppIcons.barn, 'Üretici / Çiftçi', 'Kolay ilan yönetimi, aşı ve gider tabloları, ücretsiz eğitim.'),
-    (AppIcons.buildings, 'Çiftlik ve Kooperatif', 'Toplu Excel/CSV aktarımı, çoklu sürü ve finansal raporlar.'),
-    (AppIcons.handCoins, 'Alıcı / Tüccar / Kasap', 'Harita tabanlı filtreleme ve yan yana ilan karşılaştırma.'),
-    (AppIcons.shepherd, 'Çoban ve Tarım İşçisi', 'Doğrulanmış işverenler, şeffaf maaş, tek tıkla başvuru.'),
-    (AppIcons.vet, 'Veteriner ve Klinik', 'Bölgesel hizmet vitrini, dijital muayene ve aşı kaydı.'),
-    (AppIcons.truck, 'Nakliyeci', 'Güzergâha göre yük eşleştirme, boş dönüşe son.'),
-    (AppIcons.tractor, 'Makine ve Yem Bayisi', 'Kurumsal mağaza sayfası ve toplu teklif yönetimi.'),
+    (AppIcons.buildings, 'Çiftlik ve Kooperatif', 'Excel ile toplu ilan yükleme, ekip yetkileri ve ilan istatistikleri.'),
+    (AppIcons.handCoins, 'Alıcı / Tüccar / Kasap', 'İlanları haritada gör, yan yana karşılaştır, teklif ver.'),
+    (AppIcons.shepherd, 'Çoban ve Tarım İşçisi', 'Şartları ilanda gör, hemen başvur, işverenle yazış.'),
+    (AppIcons.vet, 'Veteriner ve Klinik', 'Bölgesel hizmet vitrini, randevu takvimi ve acil çağrılar.'),
+    (AppIcons.truck, 'Nakliyeci', 'Güzergâhını yaz, boş dönüşünü duyur, taşıma taleplerini al.'),
+    (AppIcons.tractor, 'Makine ve Yem Bayisi', 'Bütün ilanların tek sayfada, Excel ile toplu yükleme ve toplu sipariş talepleri.'),
   ];
 
   @override
   Widget build(BuildContext context) {
     final c = context.c;
     final tt = context.tt;
+    final height = MediaQuery.textScalerOf(context).scale(142);
     return _Section(
       color: c.bgAlt,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ScrollReveal(child: SectionHeader('Tarımın her paydaşı için', overline: 'KİMLER İÇİN?', center: true)),
+          const ScrollReveal(child: SectionHeader('Tarımla uğraşan herkes için', overline: 'KİMLER İÇİN?', center: true)),
           const SizedBox(height: 14),
           ResponsiveGrid(
             minItemWidth: 270,
@@ -1109,7 +1243,7 @@ class _Audiences extends StatelessWidget {
                     onTap: () => context.go('/kayit'),
                     padding: const EdgeInsets.all(20),
                     child: SizedBox(
-                      height: 142,
+                      height: height,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1132,7 +1266,7 @@ class _Audiences extends StatelessWidget {
                   glow: true,
                   padding: const EdgeInsets.all(20),
                   child: SizedBox(
-                    height: 142,
+                    height: height,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1193,7 +1327,7 @@ class _MobileApp extends StatelessWidget {
           const SizedBox(height: 14),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 500),
-            child: Text('Web ve mobil aynı hesapla, aynı tasarımla çalışır. Masaüstünde başladığın ilanı telefonundan tamamla, bildirimleri anında al.', style: tt.bodyLg.copyWith(color: c.textSecondary)),
+            child: Text('Android ve iPhone uygulaması hazırlanıyor. O zamana kadar siteyi telefonunun tarayıcısından, aynı hesapla ve aynı tasarımla kullanabilirsin.', style: tt.bodyLg.copyWith(color: c.textSecondary)),
           ),
           const SizedBox(height: 26),
           Wrap(spacing: 12, runSpacing: 12, children: [store(AppIcons.apple, 'Yakında', 'App Store'), store(AppIcons.android, 'Yakında', 'Google Play')]),
@@ -1272,7 +1406,7 @@ class PhoneFrame extends StatelessWidget {
   }
 }
 
-class _PhoneHome extends StatelessWidget {
+class _PhoneHome extends ConsumerWidget {
   const _PhoneHome();
 
   static const _cats = <(IconData, String)>[
@@ -1287,9 +1421,10 @@ class _PhoneHome extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
     final tt = context.tt;
+    final listings = _photoListings(ref);
     return ColoredBox(
       color: c.bg,
       child: Padding(
@@ -1299,7 +1434,7 @@ class _PhoneHome extends StatelessWidget {
           children: [
             Row(children: [const TarimLogo(height: 34), const Spacer(), Icon(AppIcons.sun, color: c.textSecondary), const SizedBox(width: 14), Icon(AppIcons.bell, color: c.textSecondary)]),
             const SizedBox(height: 16),
-            Row(children: [Icon(AppIcons.pinFill, size: 18, color: c.brandText), const SizedBox(width: 6), Text('Erzurum / Oltu', style: tt.label.copyWith(color: c.text)), const SizedBox(width: 4), Icon(AppIcons.down, size: 14, color: c.textMuted)]),
+            Row(children: [Icon(AppIcons.pinFill, size: 18, color: c.brandText), const SizedBox(width: 6), Text('Konumunu seç', style: tt.label.copyWith(color: c.text)), const SizedBox(width: 4), Icon(AppIcons.down, size: 14, color: c.textMuted)]),
             const SizedBox(height: 12),
             Container(
               height: 48,
@@ -1352,31 +1487,19 @@ class _PhoneHome extends StatelessWidget {
                   ],
                 ),
               ),
-            Row(children: [Expanded(child: Text('Öne Çıkan İlanlar', style: tt.title)), Text('Tümünü Gör', style: tt.labelSm.copyWith(color: c.brandText))]),
+            Row(children: [Expanded(child: Text(listings.isEmpty ? 'Pazarı Keşfet' : 'Öne Çıkan İlanlar', style: tt.title)), Text('Tümünü Gör', style: tt.labelSm.copyWith(color: c.brandText))]),
             const SizedBox(height: 10),
             Row(
               children: [
-                for (final l in [listingById('holstein-sut-inegi-konya-eregli-10511')!, listingById('satilik-akkaraman-koc-erzurum-pasinler-10533')!]) ...[
+                for (var i = 0; i < 2; i++) ...[
+                  if (i > 0) const SizedBox(width: 12),
                   Expanded(
-                    child: Container(
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(color: c.surface, borderRadius: ThRadius.brMd, border: Border.all(color: c.border)),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SizedBox(height: 104, child: AppImage(l.image!)),
-                          Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [Text(l.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.label), const SizedBox(height: 4), Text(l.priceLabel, maxLines: 1, style: tt.price.copyWith(fontSize: 15, color: c.brandText))],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    child: i < listings.length
+                        ? _card(context, ListingVisual(listings[i]), listings[i].title, listings[i].priceLabel)
+                        : i == 0
+                            ? _card(context, const AppImage('cattle/holstein_02.jpg'), 'Büyükbaş', 'İlanlara Bak')
+                            : _card(context, const AppImage('sheep_goat/ram_01.jpg'), 'Küçükbaş', 'İlanlara Bak'),
                   ),
-                  if (l.kind == ListingKind.animal && l.id.startsWith('holstein')) const SizedBox(width: 12),
                 ],
               ],
             ),
@@ -1385,22 +1508,57 @@ class _PhoneHome extends StatelessWidget {
       ),
     );
   }
-}
 
-class _PhoneListing extends StatelessWidget {
-  const _PhoneListing();
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _card(BuildContext context, Widget image, String title, String line) {
     final c = context.c;
     final tt = context.tt;
-    final l = listingById('satilik-simental-duve-erzurum-oltu-10482')!;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: c.surface, borderRadius: ThRadius.brMd, border: Border.all(color: c.border)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(height: 104, child: image),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.label),
+                const SizedBox(height: 4),
+                Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.price.copyWith(fontSize: 15, color: c.brandText)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// İlan sayfasının telefondaki görünüşü; hayvan ilanı yoksa alanların adları yazar.
+class _PhoneListing extends ConsumerWidget {
+  const _PhoneListing();
+
+  static const _facts = <(IconData, String, String)>[
+    (AppIcons.calendar, 'Yaş', 'Yaş'),
+    (AppIcons.scales, 'Canlı Ağırlık', 'Ağırlık'),
+    (AppIcons.breeding, 'Irk', 'Irk'),
+    (AppIcons.female, 'Cinsiyet', 'Cinsiyet'),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.c;
+    final tt = context.tt;
+    final l = _photoListings(ref).where((l) => l.kind == ListingKind.animal).firstOrNull;
+    final info = l?.specs.attributes ?? const <String, String>{};
     Widget tile(IconData icon, String t) => Expanded(
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 4),
             padding: const EdgeInsets.symmetric(vertical: 12),
             decoration: BoxDecoration(color: c.brandSoft, borderRadius: ThRadius.brSm),
-            child: Column(children: [Icon(icon, color: c.brandText, size: 24), const SizedBox(height: 6), Text(t, style: tt.caption.copyWith(color: c.text))]),
+            child: Column(children: [Icon(icon, color: c.brandText, size: 24), const SizedBox(height: 6), Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.caption.copyWith(color: c.text))]),
           ),
         );
     return ColoredBox(
@@ -1408,23 +1566,28 @@ class _PhoneListing extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(height: 330, child: AppImage(l.image!)),
+          SizedBox(height: 330, child: l == null ? const AppImage('cattle/simental_01.jpg') : ListingVisual(l)),
           Padding(
             padding: const EdgeInsets.all(18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(l.priceLabel, style: tt.priceLg.copyWith(color: c.brandText)),
+                Text(l?.priceLabel ?? 'Hepsi tek ekranda', maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.priceLg.copyWith(color: c.brandText)),
                 const SizedBox(height: 4),
-                Text(l.title, style: tt.h3),
+                Text(l?.title ?? 'Fotoğraf, fiyat ve satıcı', maxLines: 2, overflow: TextOverflow.ellipsis, style: tt.h3),
                 const SizedBox(height: 6),
-                IconLabel(AppIcons.pin, l.location),
+                IconLabel(AppIcons.pin, l?.location ?? 'Haritada konum'),
                 const SizedBox(height: 16),
-                Row(children: [tile(AppIcons.calendar, '2 yaşında'), tile(AppIcons.scales, '450 kg'), tile(AppIcons.breeding, 'Simental'), tile(AppIcons.female, 'Dişi')]),
+                Row(
+                  children: [
+                    for (final (icon, key, name) in _facts)
+                      if (l == null || info.containsKey(key)) tile(info[key] == 'Erkek' ? AppIcons.male : icon, info[key] ?? name),
+                  ],
+                ),
                 const SizedBox(height: 18),
-                Text('Açıklama', style: tt.title),
+                Text('Güvenle karar ver', style: tt.title),
                 const SizedBox(height: 6),
-                Text(l.description, maxLines: 4, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
+                Text('Satıcının rozetlerini, puanını ve benzer ilanları aynı sayfada gör.', maxLines: 4, overflow: TextOverflow.ellipsis, style: tt.bodySm.copyWith(color: c.textSecondary)),
                 const SizedBox(height: 18),
                 Container(height: 50, alignment: Alignment.center, decoration: BoxDecoration(color: c.brand, borderRadius: ThRadius.brMd), child: Text('Mesaj Gönder', style: tt.label.copyWith(color: c.onBrand))),
               ],
@@ -1459,7 +1622,7 @@ class _Cta extends StatelessWidget {
                   children: [
                     Text('Tarım, hayvancılık, gelecek...', style: tt.label.copyWith(color: const Color(0xFFF4C95D))),
                     const SizedBox(height: 10),
-                    Text('İlk ilanını 2 dakikada ver', style: (context.isMobile ? tt.h1 : tt.displaySm).copyWith(color: Colors.white)),
+                    Text('İlk ilanını birkaç dakikada ver', style: (context.isMobile ? tt.h1 : tt.displaySm).copyWith(color: Colors.white)),
                     const SizedBox(height: 12),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 520),
@@ -1494,20 +1657,36 @@ class _Cta extends StatelessWidget {
   }
 }
 
-class _Footer extends StatelessWidget {
+class _Footer extends ConsumerWidget {
   const _Footer();
 
   static const _cols = <(String, List<(String, String)>)>[
     ('Pazaryeri', [('Hayvan Alım-Satım', '/ilanlar/hayvan'), ('Tarım Makineleri', '/makine-pazari'), ('Kiralama', '/kiralama'), ('Yem ve Ürünler', '/yem-ve-urunler')]),
     ('Hizmetler', [('Çoban İlanları', '/coban-ilanlari'), ('Veteriner', '/veteriner-hizmetleri'), ('Nakliye Ağı', '/nakliye-agi'), ('Finansman', '/finansman')]),
     ('Çiftlik', [('Sürü Yönetimi', '/suru-yonetimi'), ('Piyasa Endeksi', '/piyasa-raporlari'), ('Eğitim Akademisi', '/egitim-danismanlik'), ('Kurumsal Panel', '/kurumsal')]),
-    ('Destek', [('Güven Sistemi', '/guven-sistemi'), ('Yardım Merkezi', '/yardim'), ('Mesajlar', '/mesajlar'), ('Yönetim Paneli', '/admin')]),
+    ('Destek', [('Güven Sistemi', '/guven-sistemi'), ('Yardım Merkezi', '/yardim'), ('Mesajlar', '/mesajlar'), ('KVKK Aydınlatma Metni', '/kvkk')]),
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = context.c;
     final tt = context.tt;
+    final config = ref.watch(appConfigProvider).value;
+    final phone = config?.supportPhone;
+    final email = config?.supportEmail;
+    Widget contact(IconData icon, String text, [Uri? link]) => Padding(
+          padding: const EdgeInsets.only(top: 9),
+          child: MouseRegion(
+            cursor: link == null ? MouseCursor.defer : SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: link == null ? null : () => launchUrl(link),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [Icon(icon, size: 16, color: c.onDeepSecondary), const SizedBox(width: 8), Flexible(child: Text(text, style: tt.bodySm.copyWith(color: c.onDeepSecondary)))],
+              ),
+            ),
+          ),
+        );
     final brand = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1517,6 +1696,10 @@ class _Footer extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 300),
           child: Text('Hayvancılık ve Tarımın Dijital Buluşma Noktası', style: tt.body.copyWith(color: c.onDeepSecondary)),
         ),
+        const SizedBox(height: 6),
+        if (phone != null) contact(AppIcons.phone, Fmt.phonePretty(phone), Uri.parse(Fmt.phoneUri(phone))),
+        if (email != null) contact(AppIcons.envelope, email, Uri(scheme: 'mailto', path: email)),
+        if (config?.supportHours case final hours? when phone != null || email != null) contact(AppIcons.clock, hours),
       ],
     );
     final cols = [
@@ -1557,7 +1740,7 @@ class _Footer extends StatelessWidget {
             const SizedBox(height: 36),
             Divider(color: Colors.white.withValues(alpha: 0.10)),
             const SizedBox(height: 14),
-            Text('© 2026 TarımHayat  •  Tasarım sürümü: ilanlar, fiyatlar ve kişiler örnek içeriktir.', style: tt.caption.copyWith(color: c.onDeepSecondary)),
+            Text('© ${DateTime.now().year} TarımHayat', style: tt.caption.copyWith(color: c.onDeepSecondary)),
           ],
         ),
       ),
